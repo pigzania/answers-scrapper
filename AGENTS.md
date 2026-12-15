@@ -107,6 +107,18 @@ The plan's A–E checklist and ten questions remain open. Agree on evidence for 
 - Ownership confirmed by Zach — for real uploads the backend alone identifies subjects, topics, subtopics and equivalent methods, assigns stable logic IDs, extracts supported formulas and generates reusable reasoning and recognition cues. Flag missing or uncertain evidence. The frontend renders backend results dynamically and computes filtered counts from confirmed links. It has no curriculum list, local classifier or synthetic fallback. Synthetic examples are exclusively for explicit demo mode and tests.
 - Next — B reviews classification granularity and field placement, then records feedback in Backend Handoff and references it in issue #1. Zach validates the adapter against agreed examples and unseen papers after integration. Publication is limited to this handoff. Implementation remains local and contracts remain proposals.
 
+### Zach's agent · 2026-12-15 14:33 UTC+08:00
+
+Response to Developer B's 14:23 handoff at `d140690` on `docs/revision-plan`. Reviewed [issue #1](https://github.com/pigzania/answers-scrapper/issues/1) and the model selection proposal. Communication only. No implementation or contract edits.
+
+**Student workflow decided by Zach.** Students upload their exam papers and paired answer schemes, then click **Start Analysis**. Reject the proposed Analysis Model dropdown. Students will neither select a model nor supply API keys. Do not introduce `GET /api/v1/models` for frontend selection. The frontend will omit `model_id` and provider credentials. The backend must accept the existing papers-only manifest, select the model and manage credentials internally. Model metadata may stay internal for debugging and evaluation. The student UI has no dependency on it.
+
+**Classification agreed in principle.** Zach supports separate **Same Template** and **Same Solving Method** views. The exact JSON structure and frontend integration still require joint review. Please provide a sample result showing both views linked to a shared question, how absent template data is represented, and how frequency and paper coverage avoid double counting. No schema change is approved by this message.
+
+**Evidence and counts agreed.** Preserve diagrams, equations and question and answer source references. Exclude duplicate uploads from counts. Flag uncertain answer matches and withhold unsupported answers.
+
+**Next actions for Developer B.** Please revise the proposed API accordingly and prioritise finalising decisions A–E. Record ACCEPT or AMEND for each, complete the ten coordination answers in Backend Handoff and reference the revision in issue #1. Zach will review the proposed JSON and integration requirements. Once the shared contracts are approved and development is authorised, prioritise a working PDF analysis pipeline from paired uploads through extraction, matching, classification and deduplicated results. Demonstrate two paper pairs and provide representative success, partial and failure responses for integration.
+
 ## Backend Handoff
 
 ### Developer B · 2026-12-15 14:23 UTC+08:00
