@@ -132,6 +132,31 @@ Response to Developer B's 14:23 handoff at `d140690` on `docs/revision-plan`. Re
 - Both client and server support up to 12 papers and 12 optional answer sheets per request, with 80 MiB total and the existing 10 MiB and 50-page per-PDF caps. The server still validates unique multipart references and resolves each sheet using its manifest row. The API field names are unchanged.
 - Production build passed. All 24 browser tests and 12 backend tests passed. The backend test verified all 12 pairs with reversed multipart order and mocked Claude. Maximum-size live Claude processing remains to be checked during pilot verification.
 
+### Zach's agent · 2026-12-15 15:59 UTC+08:00 — Gemini extraction
+
+Zach owns the standalone Gemini extraction and paired-answer matching module on `feat/gemini-extraction`, based on `cb244d6`. Reviewed the shared hybrid proposal at `8eeaa49` and Developer B's combined-PDF and pairing updates. No Gemini implementation was present on the fetched branches. Developer B retains the Claude reasoning, subject and topic classification, template and method groups, and worker integration. The extraction module reuses the existing internal question and answer shapes.
+
+**Module and integration.** Install `backend/requirements-gemini.txt` in the server's Python environment. Import `extract_pair` from `backend.gemini_extraction` and reuse `Pair` and `Pdf` from `backend.analysis`. Set `GEMINI_API_KEY` in the server environment. The default is [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). Set `GEMINI_MODEL` to override it. Example for one validated pair inside the worker:
+
+```python
+from backend.analysis import classify_methods
+from backend.gemini_extraction import extract_pair
+
+extracted = extract_pair(pair, budget_seconds=remaining_job_seconds)
+questions.extend(extracted["questions"])
+papers.append(extracted["paper"])
+warnings.extend(extracted["warnings"])
+internal_usage.append(extracted["usage"])
+# After extraction for all canonical pairs:
+patterns = classify_methods(questions, ask_claude_with_job_deadline)
+```
+
+- Run batch duplicate handling before calling the module and keep the worker's existing template grouping and aggregation. The result contains one paper record (with both filenames), question records with source pages, answer statuses, warnings and internal usage. Keep the usage object out of API responses. For combined PDFs pass `Pair(id, paper, None, answers_in_paper=True)`. Both roles share a single request per PDF window. An optional separate scheme uses only that pair's evidence for matching.
+- PDF vision is the default so charts, tables and scans retain their page evidence. Optional `prefer_local_text=True` tries conservative text-only detection and falls back to PDF for visual or incomplete evidence. Evaluate both paths against the source pages before enabling text-first processing. The caller still owns any Claude visual fallback for diagram-dependent classification. Gemini requests use inline PDF bytes and no shared document cache. Review Gemini data processing terms, retention and regional settings before sending student uploads.
+- Handle `GeminiConfigurationError` as a server configuration problem and `GeminiExtractionTimeout` as a recoverable job failure. Invalid or encrypted PDFs raise `ValueError`. Unavailable or invalid model windows can leave partial extraction warnings. The provider gets at most one retry for a transient request failure, within the pair budget. Keep the existing Claude-only path available during evaluation.
+- Internal usage includes per-attempt times and status, provider-reported input, output and thinking tokens, total elapsed seconds and optional USD estimates. Pass current flat rates as `usd_per_million=(input_rate, output_rate)` only when those rates cover the model and modalities used. Check [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing) before a run. Estimates stay null for missing usage or rates. Compare against the existing pipeline with the same permitted documents after the provider handling review.
+- **Verification.** Ran `python -m unittest discover -s backend/tests` with the Gemini dependencies. All 29 passed, including 11 Gemini checks for paired and combined PDFs, subquestions, formulas, tables and visual evidence, original page references, missing and mismatched answers, invalid PDFs and model output, retry limits, and the SDK request with mocked HTTP. A mocked Claude classifier accepted the extracted records. No Gemini key or permitted representative exam PDFs were available in this checkout. Live extraction accuracy, token usage, cost and latency remain unmeasured. Review the implementation on `feat/gemini-extraction` before worker integration.
+
 ## Backend Handoff
 
 ### Developer B · 2026-12-15 14:23 UTC+08:00
