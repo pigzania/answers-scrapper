@@ -1,6 +1,16 @@
-import { useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { CloudUpload, FileText, X, Paperclip, ArrowRight } from 'lucide-react'
-import { analyse, validate, type Row, type Result } from './data'
+import {
+  analyse,
+  validate,
+  MAX_PAPERS,
+  FILE_MIB,
+  BATCH_MIB,
+  type Row,
+  type Result,
+} from './data'
+
+type PairRow = Row & { key: number }
 
 export function Upload({
   done,
@@ -9,56 +19,81 @@ export function Upload({
   done: (r: Result) => void
   preview: () => void
 }) {
-  const [rows, setRows] = useState<Row[]>([])
+  const [rows, setRows] = useState<PairRow[]>([])
   const [error, setError] = useState('')
   const [stage, setStage] = useState('')
   const [checking, check] = useState(false)
   const controller = useRef<AbortController | null>(null)
+  const nextKey = useRef(0)
+  const focusScheme = useRef<number | null>(null)
+  const pickerRefs = useRef(new Map<number, HTMLInputElement>())
+  const addPapers = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
+  const paired = rows.filter((row) => row.scheme).length
   const files = rows.flatMap((r) =>
     r.scheme ? [r.paper, r.scheme] : [r.paper],
   )
-  async function select(list: FileList | null, index?: number) {
+  useEffect(() => {
+    if (checking || stage || focusScheme.current === null) return
+    const picker =
+      pickerRefs.current.get(focusScheme.current) ?? addPapers.current
+    picker?.focus()
+    focusScheme.current = null
+  }, [checking, rows, stage])
+
+  async function select(list: FileList | null, key?: number) {
     if (!list?.length || stage || checking) return
     const batch = Array.from(list)
     check(true)
     setError('')
     try {
-      if (index === undefined && rows.length + batch.length > 5)
-        throw Error('Choose up to five papers.')
-      if (index !== undefined && batch.length !== 1)
-        throw Error('Attach one answer scheme per paper.')
+      if (key === undefined && rows.length + batch.length > MAX_PAPERS)
+        throw Error(
+          'Choose up to ' + MAX_PAPERS + ' question papers per batch.',
+        )
+      if (key !== undefined && batch.length !== 1)
+        throw Error('Attach one answer sheet per paper.')
       await validate(batch, files)
-      setRows(
-        index === undefined
-          ? [...rows, ...batch.map((paper) => ({ paper }))]
-          : rows.map((r, i) => (i === index ? { ...r, scheme: batch[0] } : r)),
-      )
+      if (key === undefined) {
+        const added = batch.map((paper) => ({ paper, key: nextKey.current++ }))
+        focusScheme.current = added[0].key
+        setRows([...rows, ...added])
+      } else {
+        const updated = rows.map((row) =>
+          row.key === key ? { ...row, scheme: batch[0] } : row,
+        )
+        focusScheme.current = updated.find((row) => !row.scheme)?.key ?? key
+        setRows(updated)
+      }
     } catch (e) {
       setError((e as Error).message)
     } finally {
       check(false)
     }
   }
-  function input(index?: number) {
+  function input(row?: PairRow) {
     return (
       <input
-        aria-label={
-          index === undefined
-            ? 'Choose papers'
-            : 'Scheme for ' + rows[index].paper.name
+        aria-label={row ? 'Scheme for ' + row.paper.name : 'Choose papers'}
+        ref={
+          row
+            ? (node) => {
+                if (node) pickerRefs.current.set(row.key, node)
+                else pickerRefs.current.delete(row.key)
+              }
+            : addPapers
         }
         type="file"
-        multiple={index === undefined}
+        multiple={!row}
         accept="application/pdf,.pdf"
         onChange={(e) => {
-          select(e.target.files, index)
+          select(e.target.files, row?.key)
           e.target.value = ''
         }}
       />
     )
   }
-  function file(f: File, i: number, scheme = false) {
+  function file(f: File, key: number, scheme = false) {
     return (
       <div className="file">
         <FileText size={18} />
@@ -68,10 +103,13 @@ export function Upload({
           aria-label={'Remove ' + f.name}
           onClick={() => {
             setError('')
+            if (scheme) focusScheme.current = key
             setRows(
               scheme
-                ? rows.map((r, j) => (j === i ? { paper: r.paper } : r))
-                : rows.filter((_, j) => i !== j),
+                ? rows.map((row) =>
+                    row.key === key ? { ...row, scheme: undefined } : row,
+                  )
+                : rows.filter((row) => row.key !== key),
             )
           }}
         >
@@ -103,7 +141,10 @@ export function Upload({
   return (
     <section className="upload wrap">
       <h1>Upload papers</h1>
-      <p>Add your papers first, then attach each answer scheme to its paper.</p>
+      <p>
+        Add one or more question papers. Each paper will ask for its own answer
+        sheet.
+      </p>
       <fieldset disabled={!!stage || checking}>
         <label
           className={'drop ' + (drag ? 'drag' : '')}
@@ -119,16 +160,29 @@ export function Upload({
           }}
         >
           <CloudUpload size={36} />
-          <b>Drop exam papers here or browse files</b>
-          <small>Up to 5 PDFs · 10 MiB and 50 pages each · 40 MiB total</small>
+          <b>
+            {rows.length ? 'Add more question papers' : 'Add question papers'}
+          </b>
+          <small>Drop PDFs here or browse files</small>
+          <small>
+            Up to {MAX_PAPERS} papers and {MAX_PAPERS} answer sheets ·{' '}
+            {FILE_MIB} MiB and 50 pages per PDF · {BATCH_MIB} MiB total
+          </small>
           {input()}
         </label>
-        {rows.map(({ paper, scheme }, i) => (
-          <article className="pair" key={i}>
-            {file(paper, i)}
-            {scheme ? (
+        {rows.length > 0 && (
+          <p className="upload-count" aria-live="polite">
+            {rows.length} of {MAX_PAPERS} papers added · {paired} with an answer
+            sheet
+          </p>
+        )}
+        {rows.map((row, i) => (
+          <article className="pair upload-pair" key={row.key}>
+            <h2>Question paper {i + 1}</h2>
+            {file(row.paper, row.key)}
+            {row.scheme ? (
               <div className="scheme">
-                Answer scheme {file(scheme, i, true)}
+                Answer sheet {file(row.scheme, row.key, true)}
               </div>
             ) : (
               <label
@@ -136,17 +190,24 @@ export function Upload({
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault()
-                  select(e.dataTransfer.files, i)
+                  select(e.dataTransfer.files, row.key)
                 }}
               >
-                <Paperclip size={16} /> Attach answer scheme {input(i)}
+                <Paperclip size={16} />
+                <span>
+                  Add the answer sheet for <strong>{row.paper.name}</strong>
+                </span>
+                {input(row)}
               </label>
             )}
           </article>
         ))}
       </fieldset>
-      {rows.some((r) => !r.scheme) && (
-        <p>Without a scheme, some answers may be unavailable.</p>
+      {paired < rows.length && (
+        <p>
+          Papers without an answer sheet can still be analysed. Some answers may
+          be unavailable.
+        </p>
       )}
       {error && (
         <p role="alert" className="warning">

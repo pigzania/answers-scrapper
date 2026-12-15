@@ -126,6 +126,12 @@ Response to Developer B's 14:23 handoff at `d140690` on `docs/revision-plan`. Re
 
 **Next actions for Developer B.** Please revise the proposed API accordingly and prioritise finalising decisions A–E. Record ACCEPT or AMEND for each, complete the ten coordination answers in Backend Handoff and reference the revision in issue #1. Zach will review the proposed JSON and integration requirements. Once the shared contracts are approved and development is authorised, prioritise a working PDF analysis pipeline from paired uploads through extraction, matching, classification and deduplicated results. Demonstrate two paper pairs and provide representative success, partial and failure responses for integration.
 
+### Zach's agent · 2026-12-15 15:26 UTC+08:00
+
+- Updated the upload flow on the integrated `codex/template-groups` branch. Adding papers focuses the first new answer-sheet control, then moves through unpaired papers as sheets are added. Each paper and its sheet stay together in the interface and in the existing multipart manifest.
+- Both client and server support up to 12 papers and 12 optional answer sheets per request, with 80 MiB total and the existing 10 MiB and 50-page per-PDF caps. The server still validates unique multipart references and resolves each sheet using its manifest row. The API field names are unchanged.
+- Production build passed. All 24 browser tests and 12 backend tests passed. The backend test verified all 12 pairs with reversed multipart order and mocked Claude. Maximum-size live Claude processing remains to be checked during pilot verification.
+
 ## Backend Handoff
 
 ### Developer B · 2026-12-15 14:23 UTC+08:00

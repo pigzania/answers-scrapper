@@ -27,8 +27,11 @@ from .analysis import NoReadablePapers, Pair, Pdf, analyse
 from .claude import ClaudeError, ask_claude, configured
 
 LOG = logging.getLogger(__name__)
-FILE_LIMIT = 10 * 1024**2
-BATCH_LIMIT = 40 * 1024**2
+MAX_PAPERS = 12
+FILE_MIB = 10
+BATCH_MIB = 80
+FILE_LIMIT = FILE_MIB * 1024**2
+BATCH_LIMIT = BATCH_MIB * 1024**2
 JOB_SECONDS = 600
 RESULT_SECONDS = 1800
 MAX_PENDING = 4
@@ -59,7 +62,7 @@ class InputPair(BaseModel):
 
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    papers: list[InputPair] = Field(min_length=1, max_length=5)
+    papers: list[InputPair] = Field(min_length=1, max_length=MAX_PAPERS)
 
 
 def parse_pdf(name, data, paper_id):
@@ -83,11 +86,11 @@ async def read_pairs(request):
     if not length.isascii() or not length.isdecimal() or len(length) > 12:
         raise Rejected(411, "length_required", "Submit a fixed-length multipart upload.")
     if int(length) > BATCH_LIMIT + 128 * 1024:
-        raise Rejected(413, "upload_limit", "Select at most 40 MiB of PDFs.")
+        raise Rejected(413, "upload_limit", f"Select at most {BATCH_MIB} MiB of PDFs.")
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise Rejected(415, "upload_type", "Submit paired PDFs as multipart form data.")
     try:
-        async with request.form(max_files=10, max_fields=1, max_part_size=16384) as form:
+        async with request.form(max_files=2 * MAX_PAPERS, max_fields=1, max_part_size=16384) as form:
             manifests = form.getlist("manifest")
             if len(manifests) != 1 or not isinstance(manifests[0], str):
                 raise Rejected(400, "invalid_manifest", "A single JSON upload manifest is required.")
@@ -110,7 +113,11 @@ async def read_pairs(request):
                 data = await upload.read(FILE_LIMIT + 1)
                 batch_bytes += len(data)
                 if len(data) > FILE_LIMIT or batch_bytes > BATCH_LIMIT:
-                    raise Rejected(413, "upload_limit", "Use at most 10 MiB per PDF and 40 MiB total.", paper_id)
+                    raise Rejected(
+                        413, "upload_limit",
+                        f"Use at most {FILE_MIB} MiB per PDF and {BATCH_MIB} MiB total.",
+                        paper_id,
+                    )
                 filename = re.split(r"[/\\]", upload.filename or "")[-1]
                 filename = re.sub(r"[\x00-\x1f\x7f]", "", filename).strip()[:180] or "paper.pdf"
                 return await run_in_threadpool(parse_pdf, filename, data, paper_id)

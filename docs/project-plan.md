@@ -107,7 +107,7 @@ Upload and start in a single request. Poll the same resource for progress and fi
 | Method and path | Input | Success | Errors and limits |
 |---|---|---|---|
 | GET `/api/v1/health` | No body | 200 `{"status":"ok"}` | 503 unavailable. No AI request. Target 2 s timeout. |
-| POST `/api/v1/analyses` | Multipart manifest and PDF parts below | 202 `{"analysis_id":"A1","access_token":"opaque","status":"queued"}` | 400 malformed manifest, 413 too large, 415 unsupported type, 422 invalid pairing, corrupt or encrypted PDF, 429 queue full, 503 unavailable. 1–5 papers, optional one scheme each, 10 MiB and 50 pages per file, 40 MiB total file bytes. |
+| POST `/api/v1/analyses` | Multipart manifest and PDF parts below | 202 `{"analysis_id":"A1","access_token":"opaque","status":"queued"}` | 400 malformed manifest, 413 too large, 415 unsupported type, 422 invalid pairing, corrupt or encrypted PDF, 429 queue full, 503 unavailable. Up to 12 question papers, with one optional answer sheet per paper. 10 MiB and 50 pages per PDF, and 80 MiB total file bytes. |
 | GET `/api/v1/analyses/{analysis_id}` | Path ID string, Authorization header with Bearer access token, no body | 200 job object below, including result when complete | 401 missing token, 404 unknown or wrong token, 410 known expired job, 429 excessive polling, 503 unavailable. Poll every 3 s, honour Retry-After, stop on terminal status. 10 min processing deadline, 30 min result lifetime after completion. |
 
 Multipart text field `manifest` contains JSON such as

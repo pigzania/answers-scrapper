@@ -33,7 +33,10 @@ class FakeClaude:
         if task in {"questions", "answer_scheme"}:
             name = PdfReader(BytesIO(document)).metadata.title
             if task == "questions":
-                value = 3 if name == "paper-a" else 5
+                if name.startswith("paper-") and name[6:].isdigit():
+                    value = int(name[6:])
+                else:
+                    value = 3 if name == "paper-a" else 5
                 return {
                     "school": "Demo School", "year": 2025, "education_level": "H2",
                     "parts": [{
@@ -42,9 +45,14 @@ class FakeClaude:
                         "marks": 1, "source_pages": [1], "stem_source_pages": [], "evidence_incomplete": False,
                     }],
                 }
+            if name.startswith("key-") and name[4:].isdigit():
+                value = int(name[4:])
+                answer = f"{value}² = {value ** 2}"
+            else:
+                answer = "3² = 9" if name == "key-a" else "5² = 25"
             return {"entries": [{
                 "section": "A", "covered_numbers": ["Question 1(a)"], "anchor_text": None,
-                "answer": "3² = 9" if name == "key-a" else "5² = 25",
+                "answer": answer,
                 "answer_kind": "worked_solution", "source_pages": [1], "unreadable": False,
             }]}
         if task == "matching":
@@ -97,6 +105,40 @@ def completed(client, job):
 
 
 class UploadServiceTest(unittest.TestCase):
+    def test_rejects_more_than_twelve_papers_even_without_answer_sheets(self):
+        pdf = make_pdf("paper")
+        rows = [dict(id=f"P{i}", paper_field=f"paper_{i}", answer_scheme_field=None)
+                for i in range(13)]
+        files = {row["paper_field"]: ("paper.pdf", pdf, "application/pdf") for row in rows}
+        with TestClient(create_app(ready=lambda: True)) as client:
+            response = client.post("/api/v1/analyses", files=files,
+                                   data={"manifest": json.dumps({"papers": rows})})
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(response.json()["error"]["code"], "invalid_manifest")
+
+    def test_maximum_pairs_keep_their_sheets_when_parts_arrive_in_reverse_order(self):
+        files = {}
+        rows = []
+        # The sheet field names and multipart positions intentionally differ
+        # from the paper positions. Only the submitted manifest links them.
+        for i in range(1, 13):
+            paper_field = f"paper_{i}"
+            sheet_field = f"sheet_{13 - i}"
+            rows.append(dict(id=f"P{i}", paper_field=paper_field, answer_scheme_field=sheet_field))
+            files[paper_field] = (f"paper-{i}.pdf", make_pdf(f"paper-{i}"), "application/pdf")
+            files[sheet_field] = (f"key-{i}.pdf", make_pdf(f"key-{i}"), "application/pdf")
+        with TestClient(create_app(ask=FakeClaude(), ready=lambda: True)) as client:
+            start = client.post("/api/v1/analyses", files=dict(reversed(list(files.items()))),
+                                data={"manifest": json.dumps({"papers": rows})})
+            self.assertEqual(start.status_code, 202, start.text)
+            response = completed(client, start.json()).json()
+        self.assertEqual(response["status"], "completed", response)
+        result = response["result"]
+        self.assertEqual([p["answer_scheme_filename"] for p in result["papers"]],
+                         [f"key-{i}.pdf" for i in range(1, 13)])
+        self.assertEqual([(q["paper_id"], q["answer"]) for q in result["questions"]],
+                         [(f"P{i}", f"{i}² = {i ** 2}") for i in range(1, 13)])
+
     def test_paired_upload_to_completed_result_and_access_token(self):
         fake = FakeClaude()
         with TestClient(create_app(ask=fake, ready=lambda: True)) as client:

@@ -148,7 +148,7 @@ test('invalid, duplicate, drag drop and removal', async ({ page }) => {
     return d
   })
   await page.locator('.drop').dispatchEvent('drop', { dataTransfer: dt })
-  await expect(page.getByText('drop.pdf')).toBeVisible()
+  await expect(page.getByLabel('Scheme for drop.pdf')).toBeFocused()
   await page.locator('.drop').dispatchEvent('drop', { dataTransfer: dt })
   await expect(page.getByRole('alert')).toContainText('already')
   await page.getByLabel('Remove drop.pdf').click()
@@ -156,6 +156,41 @@ test('invalid, duplicate, drag drop and removal', async ({ page }) => {
     page.getByRole('button', { name: 'Start analysis' }),
   ).toBeDisabled()
 })
+test('larger batches immediately prompt for each sheet and submit explicit pairs', async ({ page }) => {
+  await page.getByRole('button', { name: 'Upload papers' }).first().click()
+  const papers = Array.from({length: 12}, (_, i) => `paper-${i}.pdf`)
+  const picker = page.getByLabel('Choose papers')
+  await picker.setInputFiles(papers.slice(0, 1).map(pdf))
+  await expect(page.getByLabel('Scheme for paper-0.pdf')).toBeFocused()
+  await page.getByLabel('Scheme for paper-0.pdf').setInputFiles(pdf('key-0.pdf'))
+  await expect(picker).toBeFocused()
+
+  await picker.setInputFiles(papers.slice(1).map(pdf))
+  await expect(page.getByLabel('Scheme for paper-1.pdf')).toBeFocused()
+  await expect(page.locator('.upload-pair')).toHaveCount(12)
+  await picker.setInputFiles(pdf('extra.pdf'))
+  await expect(page.getByRole('alert')).toContainText('up to 12')
+  for (let i = 11; i > 0; i--) {
+    await page.getByLabel('Scheme for ' + papers[i], { exact: true }).setInputFiles(pdf(`key-${i}.pdf`))
+  }
+  await expect(page.getByText('12 of 12 papers added · 12 with an answer sheet')).toBeVisible()
+  await page.route('**/api/v1/analyses', async (route) => {
+    const request = route.request()
+    const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData()
+    const manifest = JSON.parse(String(form.get('manifest')))
+    expect(manifest.papers).toHaveLength(12)
+    for (const [i, pair] of manifest.papers.entries()) {
+      expect((form.get(pair.paper_field) as File).name).toBe(papers[i])
+      expect((form.get(pair.answer_scheme_field) as File).name).toBe(`key-${i}.pdf`)
+    }
+    await route.fulfill({ status: 503, json: { error: { message: 'Upload inspected' } } })
+  })
+  await page.getByRole('button', { name: 'Start analysis' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Upload inspected')
+})
+
 test('pair, retry after rejection and poll partial result', async ({
   page,
 }) => {
@@ -283,6 +318,6 @@ test('failed job keeps selection and never invents results', async ({
   )
   await page.getByRole('button', { name: 'Start analysis' }).click()
   await expect(page.getByRole('alert')).toContainText('No readable pages')
-  await expect(page.getByText('failed.pdf')).toBeVisible()
+  await expect(page.getByLabel('Scheme for failed.pdf')).toBeVisible()
   await expect(page.locator('.metric')).toHaveCount(0)
 })

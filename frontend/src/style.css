@@ -608,6 +608,25 @@ input[type='file'] {
 .scheme .file {
   margin-top: 6px;
 }
+.upload-pair h2 {
+  font-size: 14px;
+  letter-spacing: 0;
+  color: #596780;
+  margin-bottom: 8px;
+}
+.upload-pair .attach {
+  padding: 14px;
+  border: 1px dashed #9babec;
+  border-radius: 10px;
+  background: #eef3ff;
+}
+.upload-pair .attach:hover,
+.upload-pair .attach:focus-within {
+  background: #dce6ff;
+}
+.upload-count {
+  font-size: 14px;
+}
 .warning {
   background: #fff3db;
   color: #794512;

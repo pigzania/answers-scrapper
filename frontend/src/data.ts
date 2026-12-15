@@ -79,7 +79,11 @@ export async function loadDemo(): Promise<Result> {
 export const unique = <T>(values: T[]) => Array.from(new Set(values))
 export const subjectOf = (q: Question) => q.subject?.trim() || 'Unknown'
 export const topicOf = (q: Question) => q.topic?.trim() || 'Unclassified'
-function relatedTemplates(data: Result, questions: Question[], subject: string) {
+function relatedTemplates(
+  data: Result,
+  questions: Question[],
+  subject: string,
+) {
   if (!Array.isArray(data.template_groups)) return []
   const byId = new Map(questions.map((q) => [q.id, q]))
   const duplicatePapers = new Set(
@@ -162,12 +166,17 @@ export function summarise(data: Result, subject = '') {
 }
 export type Summary = ReturnType<typeof summarise>
 export type Row = { paper: File; scheme?: File }
+export const MAX_PAPERS = 12
+export const FILE_MIB = 10
+export const BATCH_MIB = 80
+const MIB = 1024 ** 2
 export async function validate(files: File[], existing: File[]) {
   const seen = [...existing]
   for (const f of files) {
     if (!/\.pdf$/i.test(f.name) || !f.size)
       throw Error(f.name + ' must be a non-empty PDF.')
-    if (f.size > 10 * 1024 ** 2) throw Error(f.name + ' exceeds 10 MiB.')
+    if (f.size > FILE_MIB * MIB)
+      throw Error(f.name + ' exceeds ' + FILE_MIB + ' MiB.')
     if (!(await f.slice(0, 5).text()).startsWith('%PDF-'))
       throw Error(f.name + ' has no PDF header.')
     if (
@@ -181,8 +190,8 @@ export async function validate(files: File[], existing: File[]) {
       throw Error(f.name + ' is already selected.')
     seen.push(f)
   }
-  if (seen.reduce((n, f) => n + f.size, 0) > 40 * 1024 ** 2)
-    throw Error('Select up to 40 MiB in total.')
+  if (seen.reduce((n, f) => n + f.size, 0) > BATCH_MIB * MIB)
+    throw Error('Select up to ' + BATCH_MIB + ' MiB in total.')
 }
 const base = '/api/v1/analyses'
 export async function analyse(
