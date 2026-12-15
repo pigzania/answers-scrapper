@@ -1,4 +1,4 @@
-import { useState, useRef, Fragment } from 'react'
+import { useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
@@ -16,8 +16,7 @@ import {
   Network,
   LibraryBig,
 } from 'lucide-react'
-import katex from 'katex'
-import 'katex/dist/katex.min.css'
+import { MathText } from './MathText'
 import '@fontsource-variable/dm-sans'
 import './style.css'
 import { Art } from './Art'
@@ -36,28 +35,6 @@ import {
 type Method = Summary['patterns'][number]
 type View = 'Home' | 'Dashboard' | 'Logic explorer' | 'Question bank' | 'Upload'
 const tabs = ['Dashboard', 'Logic explorer', 'Question bank'] as const
-function MathText({ value }: { value: string | null }) {
-  return value?.split(/(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g).map((s, i) => {
-    if (i % 2 === 0) return <Fragment key={i}>{s}</Fragment>
-    try {
-      return (
-        <span
-          key={i}
-          dangerouslySetInnerHTML={{
-            __html: katex.renderToString(s.slice(2, -2), {
-              displayMode: s[1] === '[',
-              trust: false,
-              maxSize: 10,
-              maxExpand: 500,
-            }),
-          }}
-        />
-      )
-    } catch {
-      return s
-    }
-  })
-}
 function Filter({
   name,
   items,
@@ -864,6 +841,11 @@ function App() {
     ['mismatched_scheme', 'partially_mismatched_scheme', 'unverified_scheme', 'conflicting_schemes'].includes(w.code ?? ''),
   )
   const otherWarnings = s.warnings.filter((w) => !sheetWarnings.includes(w))
+  const classificationUnavailable = data.warnings.some((w) => w.code === 'classification_unavailable')
+  const classificationPartial = data.warnings.some((w) => w.code === 'classification_partial')
+  const partial = !!result && !inDemo && (classificationUnavailable ||
+    data.warnings.some((w) => w.code !== 'duplicate_paper') ||
+    data.papers.some((p) => p.status === 'failed'))
   const go = (v: View) => {
     pending.current++
     setDemoError(false)
@@ -1110,6 +1092,23 @@ function App() {
                     Upload corrected files
                   </button>
                 </div>
+              )}
+              {partial && (
+                <section className="analysis-status" aria-label="Analysis status">
+                  <strong>Partial analysis</strong>
+                  <div>
+                    {classificationUnavailable
+                      ? 'Extracted questions and verified answers are available in the Question Bank. Subject, topic and answering methods could not be classified.'
+                      : classificationPartial
+                        ? 'Some questions could not be classified. Successful classifications and extracted questions are still available.'
+                        : 'Some papers, page ranges or answers need review. Available results are shown below.'}
+                  </div>
+                  {(classificationUnavailable || classificationPartial) && page !== 'Question bank' && (
+                    <button className="link" onClick={() => go('Question bank')}>
+                      Open extracted questions
+                    </button>
+                  )}
+                </section>
               )}
               {(otherWarnings.length > 0 ||
                 (!s.subject && s.papers.length < data.papers.length)) && (

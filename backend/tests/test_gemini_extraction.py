@@ -104,6 +104,8 @@ class FakeGemini:
         payload = next(self.responses)
         if isinstance(payload, Exception):
             raise payload
+        if isinstance(payload, types.GenerateContentResponse):
+            return payload
         return types.GenerateContentResponse.model_validate(response_body(payload))
 
 
@@ -145,7 +147,10 @@ class GeminiExtractionTests(unittest.TestCase):
             self.assertEqual(task, "methods")
             self.assertEqual(evidence["questions"][0]["answer"], ANSWER)
             return {
-                "labels": [{"question_id": first["id"], "subject": "Math", "topic": "Rates"}],
+                "labels": [
+                    {"question_id": first["id"], "subject": "Math", "topic": "Rates"},
+                    {"question_id": second["id"], "subject": None, "topic": None},
+                ],
                 "methods": [{"name": "Slope", "description": "Rate of change",
                              "steps": ["Divide the differences"], "question_ids": [first["id"]]}],
             }
@@ -168,10 +173,39 @@ class GeminiExtractionTests(unittest.TestCase):
         cases = [question_result(part(pages=(3,))), question_result({**part(), "marks": "2"})]
         for invalid in cases:
             with self.subTest(invalid=invalid):
-                result = extract_pair(Pair("exam", self.paper, None), client=FakeGemini(invalid))
+                result = extract_pair(Pair("exam", pdf("single.pdf"), None), client=FakeGemini(invalid))
                 self.assertEqual(result["questions"], [])
                 self.assertEqual(result["paper"]["status"], "failed")
                 self.assertEqual(result["warnings"][0]["code"], "extraction_unavailable")
+
+    def test_invalid_window_recovers_one_half_and_reports_only_the_failed_pages(self):
+        invalid = question_result(part(pages=(99,)))
+        gemini = FakeGemini(invalid, question_result(part(pages=(1,))), invalid)
+        result = extract_pair(Pair("exam", pdf("window.pdf", pages=4), None), client=gemini)
+        self.assertEqual([q["source_pages"] for q in result["questions"]], [[1]])
+        self.assertEqual([w["message"] for w in result["warnings"] if w["code"] == "extraction_unavailable"],
+                         ["Question paper pages 3–4 could not be extracted."])
+        self.assertEqual(
+            [json.loads(call["contents"][0].text)["owned_pages"] for call in gemini.calls],
+            [[1, 4], [1, 2], [3, 4]],
+        )
+
+    def test_truncated_window_recovers_both_halves_without_double_counting_overlap(self):
+        payload = response_body(question_result())
+        payload["candidates"][0]["finishReason"] = "MAX_TOKENS"
+        first = part(pages=(1,))
+        second = part("2(a)", pages=(3,))
+        gemini = FakeGemini(
+            types.GenerateContentResponse.model_validate(payload),
+            question_result(first),
+            question_result(
+                {**first, "source_pages": [2], "stem_source_pages": [2]},
+                {**second, "stem_source_pages": [2]},
+            ),
+        )
+        result = extract_pair(Pair("exam", pdf("window.pdf", pages=4), None), client=gemini)
+        self.assertEqual([q["question_number"] for q in result["questions"]], ["1(a)(i)", "2(a)"])
+        self.assertNotIn("extraction_unavailable", [w["code"] for w in result["warnings"]])
 
     def test_scheme_mismatch_and_unknown_answer_ids_withhold_evidence(self):
         mismatch = FakeGemini(question_result(part()), {**scheme_result(), "paper_code": "OTHER"})

@@ -27,7 +27,7 @@ python -m venv .venv
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run build
 $env:GEMINI_API_KEY = Read-Host 'Gemini API key' -MaskInput
-$env:CLAUDE_MODEL = Read-Host 'Claude model ID available to your Anthropic project'
+$env:CLAUDE_MODEL = 'claude-haiku-5-5'
 $env:ANTHROPIC_API_KEY = Read-Host 'Anthropic API key' -MaskInput
 & ./.venv/Scripts/python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 ```
@@ -35,6 +35,10 @@ $env:ANTHROPIC_API_KEY = Read-Host 'Anthropic API key' -MaskInput
 Open [the local app](http://127.0.0.1:8000), choose two small question papers, and attach each scheme. If a paper and its answers share one file, select **Questions and answers are in the same PDF** for that upload. Click **Start analysis**. The results identify answer sheets that do not match or could not be verified.
 
 Set both keys in the server terminal. Gemini uses `gemini-3.1-flash-lite` by default. Set `GEMINI_MODEL` on the server to override it. The demo works without keys. Live analysis sends relevant PDF pages to Gemini and extracted evidence to Claude. Both providers can incur usage charges.
+
+The worker defaults to Haiku 5.5. It holds extracted question and answer records in the private in-memory analysis job and classifies at most 16 questions or 24 KiB of question evidence per request, plus a small catalogue of earlier methods. It retries eligible failed batches once without re-extracting PDFs. Individual records larger than the evidence budget are flagged instead of truncated. Saved classifications remain available with partial results. Evidence expires with the job and does not survive a server restart.
+
+The separate Same Template stage skips requests for topic groups above 32 questions or 64 KiB of evidence and reports template classification as unavailable. Solving methods and their frequencies remain available.
 
 Check the question and answer page references, a missing or ambiguous answer, and both grouping views. This pilot uses one worker and in-memory job state. For public use, review provider data handling, quotas, hosting limits and upload protections first.
 

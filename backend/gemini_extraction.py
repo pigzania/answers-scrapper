@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 from contextlib import contextmanager, nullcontext
 from io import BytesIO
@@ -12,7 +13,7 @@ import httpx
 from google import genai
 from google.genai import errors, types
 from jsonschema import Draft202012Validator, ValidationError
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
 
 from .analysis import (
@@ -22,6 +23,7 @@ from .analysis import (
 from .claude import ClaudeError
 
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
+LOG = logging.getLogger(__name__)
 PROMPTS = Path(__file__).with_name("prompts")
 SCHEMAS = {
     "questions": QUESTIONS, "answer_scheme": ANSWERS,
@@ -38,6 +40,10 @@ VISUAL_OPERATORS = {
 
 class GeminiExtractionError(ClaudeError):
     """Use the existing extraction and matching helpers' provider error protocol."""
+
+
+class GeminiWindowError(GeminiExtractionError):
+    """A document window could not be decoded or returned incomplete output."""
 
 
 class GeminiExtractionTimeout(TimeoutError):
@@ -154,7 +160,52 @@ class _ExtractionSession:
                 except GeminiExtractionError as error:
                     if error.status is not None:
                         raise
-        return self._request(task, inputs, document)
+        try:
+            return self._request(task, inputs, document)
+        except GeminiWindowError:
+            first, last = inputs["owned_pages"]
+            if first == last:
+                raise
+            return self._recover_window(task, inputs, document)
+
+    def _recover_window(self, task, inputs, document):
+        """Try two smaller windows once and retain whichever half succeeds."""
+        reader = PdfReader(BytesIO(document))
+        first, last = inputs["owned_pages"]
+        midpoint = (first + last) // 2
+        parts, failures = [], []
+        for start, end in ((first, midpoint), (midpoint + 1, last)):
+            left = max(inputs["first_page"], start - 1)
+            right = min(inputs["window_end"], end + 1)
+            writer = PdfWriter()
+            for page in range(left, right + 1):
+                writer.add_page(reader.pages[page - inputs["first_page"]])
+            stream = BytesIO()
+            writer.write(stream)
+            narrowed = {**inputs, "first_page": left, "owned_pages": [start, end], "window_end": right}
+            try:
+                payload = self._request(task, narrowed, stream.getvalue())
+            except GeminiExtractionError:
+                failures.append((start, end))
+                continue
+            parts.append((start, end, payload))
+        if not parts:
+            raise GeminiWindowError("Both smaller Gemini extraction windows failed.")
+        stages = FIELDS if task == "combined" else {task: FIELDS[task]}
+        recovered = {}
+        for stage, field in stages.items():
+            outputs = [(a, b, response[stage] if task == "combined" else response)
+                       for a, b, response in parts]
+            metadata = {
+                key: agreed_metadata([output for _, _, output in outputs], key)
+                for key in SCHEMAS[stage]["properties"] if key != field
+            }
+            records = [
+                row for a, b, output in outputs for row in output[field]
+                if a <= min(row["source_pages"]) <= b
+            ]
+            recovered[stage] = {**metadata, field: records, "_failed_ranges": failures}
+        return recovered if task == "combined" else recovered[task]
 
     def _request(self, task, inputs, document=None):
         schema = SCHEMAS[task]
@@ -184,6 +235,10 @@ class _ExtractionSession:
                 )
             except errors.APIError as exc:
                 self._record(task, started, None, attempt, exc.code)
+                LOG.warning(
+                    "Gemini request rejected stage=%s pages=%s http_status=%s attempt=%s elapsed=%.2fs",
+                    task, inputs.get("owned_pages"), exc.code, attempt, monotonic() - started,
+                )
                 if exc.code in {401, 403, 404}:
                     raise GeminiConfigurationError("Gemini rejected the server key or model.") from None
                 if attempt == 2 or exc.code not in TRANSIENT:
@@ -192,11 +247,25 @@ class _ExtractionSession:
                     ) from None
             except (httpx.TransportError, TimeoutError):
                 self._record(task, started, None, attempt, None)
+                LOG.warning(
+                    "Gemini transport failure stage=%s pages=%s attempt=%s elapsed=%.2fs",
+                    task, inputs.get("owned_pages"), attempt, monotonic() - started,
+                )
                 if attempt == 2:
                     raise GeminiExtractionError("Gemini could not be reached.", status=503) from None
             else:
                 self._record(task, started, response.usage_metadata, attempt, 200)
-                return self._validate(task, inputs, response)
+                try:
+                    return self._validate(task, inputs, response)
+                except GeminiWindowError as error:
+                    finish = response.candidates[0].finish_reason if response.candidates else None
+                    # Log only diagnostic metadata. Provider bodies can contain PDF text.
+                    LOG.warning(
+                        "Gemini window failed stage=%s pages=%s reason=%s finish=%s elapsed=%.2fs tokens=%s",
+                        task, inputs.get("owned_pages"), str(error), finish,
+                        monotonic() - started, self.requests[-1]["output_tokens"],
+                    )
+                    raise
             sleep(min(0.5, max(0, self.deadline - monotonic())))
         raise AssertionError("Unreachable retry state")
 
@@ -210,13 +279,17 @@ class _ExtractionSession:
         })
 
     def _validate(self, task, inputs, response):
+        error = GeminiWindowError if task in {*FIELDS, "combined"} else GeminiExtractionError
         if not response.candidates or response.candidates[0].finish_reason != "STOP":
-            raise GeminiExtractionError("Gemini did not finish its structured response.")
+            raise error("Gemini did not finish its structured response.")
         try:
             result = json.loads(response.text or "")
+        except (ValueError, RecursionError):
+            raise error("Gemini returned invalid JSON.") from None
+        try:
             Draft202012Validator(SCHEMAS[task]).validate(result)
-        except (ValueError, ValidationError, RecursionError):
-            raise GeminiExtractionError("Gemini returned invalid extraction data.") from None
+        except (ValidationError, RecursionError):
+            raise error("Gemini output failed schema validation.") from None
         if task in {*FIELDS, "combined"}:
             start = inputs["first_page"]
             end = inputs["window_end"]
@@ -228,7 +301,7 @@ class _ExtractionSession:
                         for field in ("source_pages", "stem_source_pages")
                         for page in row.get(field, [])
                     ):
-                        raise GeminiExtractionError("Gemini returned an invalid source page reference.")
+                        raise error("Gemini returned an invalid source page reference.")
         return result
 
     def usage(self, rates):

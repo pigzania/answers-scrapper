@@ -371,6 +371,21 @@ textarea {
   min-width: 0;
   width: 100%;
 }
+select,
+select option,
+select optgroup {
+  font-family: system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+}
+select {
+  min-height: 44px;
+}
+select option {
+  font-weight: 400;
+  color: #152446;
+  background: #fff;
+}
 .cards {
   grid-template-columns: repeat(3, 1fr);
 }
@@ -639,7 +654,8 @@ input[type='file'] {
 .upload-count {
   font-size: 14px;
 }
-.warning {
+.warning,
+.analysis-status {
   background: #fff3db;
   color: #794512;
   border-radius: 12px;

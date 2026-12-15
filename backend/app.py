@@ -229,12 +229,23 @@ def create_app(ask=ask_claude, ready=configured, *,
         try:
             with extraction_session(budget_seconds=check()) as gemini:
                 def route(task, schema, inputs, document=None):
-                    remaining = check()
                     if task in GEMINI_TASKS:
+                        check()
                         return gemini.ask(task, schema, inputs, document)
                     if document is not None:
                         raise ValueError("Claude classification expects extracted evidence.")
-                    return ask(task, schema, inputs, timeout=min(90, remaining))
+                    remaining = job.deadline - monotonic()
+                    # Keep time to aggregate and publish completed batches.
+                    if remaining <= 5:
+                        raise ClaudeError("Classification ran out of time.", status=408)
+                    try:
+                        return ask(task, schema, inputs, timeout=min(90, remaining - 5))
+                    except ClaudeError as failure:
+                        delay = failure.retry_after if failure.retry_after is not None else 1
+                        if failure.status == 429 and job.deadline - monotonic() <= delay + 5:
+                            # Leave this batch pending in the partial result.
+                            failure.retry_after = max(6, delay)
+                        raise
 
                 result = analyse(pairs, progress, ask=route)
             with lock:

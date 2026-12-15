@@ -1,13 +1,16 @@
 """Extract source evidence, match paired schemes, and aggregate revision groups."""
 
 import hashlib
+import json
 import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from io import BytesIO
+from time import sleep
 
 from pypdf import PdfReader, PdfWriter
+from jsonschema import Draft202012Validator, ValidationError
 
 from .claude import ClaudeError, ask_claude
 from .template_groups import RESPONSE_SCHEMA, TemplateClassificationError, add_template_groups
@@ -52,6 +55,11 @@ METHODS = obj(
     labels=array(obj(question_id=STR, subject=TEXT, topic=TEXT)),
     methods=array(obj(name=STR, description=STR, steps=array(STR), question_ids=array(STR))),
 )
+# Claude may confirm that a method matches a supplied catalogue entry.
+METHODS["properties"]["methods"]["items"]["properties"]["canonical_id"] = TEXT
+METHOD_BATCH_COUNT = 16
+METHOD_BATCH_BYTES = 24 * 1024
+CATALOGUE_SIZE = 24
 
 
 @dataclass(frozen=True)
@@ -126,6 +134,9 @@ def extract(pdf, is_scheme, ask, on_failure, *, combined=False):
             on_failure(first, last)
             continue
         metadata.append(response)
+        # Gemini may recover part of a failed PDF window with smaller requests.
+        for failed_first, failed_last in response.get("_failed_ranges", ()):
+            on_failure(failed_first, failed_last)
         for record in response[field]:
             pages = source_pages(record, start, first, last, end)
             if pages:
@@ -300,34 +311,117 @@ def match_answers(questions, answers, ask):
     return failures
 
 
-def classify_methods(questions, ask):
+def method_batches(evidence, failed):
+    """Keep each request small without silently trimming question evidence."""
+    batch, size = [], 0
+    for question in evidence:
+        length = len(json.dumps(question, ensure_ascii=False).encode("utf-8")) + 2
+        if length > METHOD_BATCH_BYTES:
+            failed.add(question["id"])
+            continue
+        if batch and (len(batch) == METHOD_BATCH_COUNT or size + length > METHOD_BATCH_BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(question)
+        size += length
+    if batch:
+        yield batch
+
+
+def method_catalogue(patterns, batch):
+    terms = set(re.findall(r"\w+", " ".join(q["question"] or "" for q in batch).casefold()))
+    entries = sorted(
+        reversed(patterns.values()),
+        key=lambda item: len(terms.intersection(re.findall(r"\w+", item["name"].casefold()))),
+        reverse=True,
+    )
+    return [
+        {"id": item["id"], "name": item["name"][:180], "description": item["description"][:250],
+         "steps": [step[:160] for step in item["steps"][:6]]}
+        for item in entries[:CATALOGUE_SIZE]
+    ]
+
+
+def classify_methods(questions, ask, *, failed=None):
+    """Keep batch state private to one analysis and retry failed batches once."""
+    if failed is None:
+        failed = set()
     by_id = {q["id"]: q for q in questions if q["question_status"] == "readable"}
     fields = ("id", "question", "stem", "answer", "answer_kind", "evidence_incomplete")
-    response = ask("methods", METHODS, {"questions": [{key: q[key] for key in fields} for q in by_id.values()]})
-    labels = Counter(item["question_id"] for item in response["labels"])
-    for label in response["labels"]:
-        key = label["question_id"]
-        if key in by_id and labels[key] == 1:
-            by_id[key].update(subject=text(label["subject"]), topic=text(label["topic"]))
-    patterns = {}
-    for method in response["methods"]:
-        name, description = text(method["name"]), text(method["description"])
-        steps = [step.strip() for step in method["steps"] if step.strip()]
-        ids = set(method["question_ids"])
-        if not name or not description or not steps or not ids or not ids <= by_id.keys():
-            continue
-        if any(by_id[qid]["evidence_incomplete"] for qid in ids):
-            continue
-        identity = (normalized(name), tuple(normalized(step) for step in steps))
-        if identity in patterns:
-            patterns[identity]["members"].update(ids)
-        else:
-            patterns[identity] = {"name": name, "description": description, "steps": steps, "members": ids}
-    for i, entry in enumerate(patterns.values(), 1):
+    batches = list(method_batches(
+        ({key: q.get(key) for key in fields} for q in by_id.values()), failed,
+    ))
+    patterns, identities = {}, {}
+    validator = Draft202012Validator(METHODS)
+
+    def run(batch):
+        ids = {item["id"] for item in batch}
+        catalogue = method_catalogue(patterns, batch)
+        offered = {item["id"] for item in catalogue}
+        response = ask("methods", METHODS, {"questions": batch, "canonical_methods": catalogue})
+        validator.validate(response)
+        if Counter(item["question_id"] for item in response["labels"]) != Counter(ids):
+            raise ClaudeError("Claude did not label every question in the batch.")
+        if any(not set(method["question_ids"]) <= ids for method in response["methods"]):
+            raise ClaudeError("Claude returned a question ID outside its batch.")
+
+        for label in response["labels"]:
+            by_id[label["question_id"]].update(subject=text(label["subject"]), topic=text(label["topic"]))
+        for method in response["methods"]:
+            name, description = text(method["name"]), text(method["description"])
+            steps = [step.strip() for step in method["steps"] if step.strip()]
+            members = set(method["question_ids"])
+            if not name or not description or not steps or not members:
+                continue
+            if any(by_id[qid]["evidence_incomplete"] for qid in members):
+                continue
+            identity = (normalized(name), tuple(normalized(step) for step in steps))
+            canonical = method.get("canonical_id")
+            pattern_id = identities.get(identity)
+            if pattern_id is None:
+                pattern_id = canonical if canonical in offered else f"L{len(patterns) + 1}"
+            identities[identity] = pattern_id
+            if pattern_id not in patterns:
+                patterns[pattern_id] = dict(
+                    id=pattern_id, name=name, description=description, steps=steps, members=set(),
+                )
+            patterns[pattern_id]["members"].update(members)
+
+    for attempt in range(2):
+        retry = []
+        for i, batch in enumerate(batches):
+            try:
+                run(batch)
+            except ClaudeError as error:
+                if error.status in {401, 403, 404}:
+                    failed.update(item["id"] for pending in retry + batches[i:] for item in pending)
+                    retry = []
+                    break
+                if error.status == 429:
+                    wait = error.retry_after if error.retry_after is not None else 1
+                    if attempt == 0 and wait <= 5:
+                        retry.extend(batches[i:])
+                        sleep(wait)
+                    else:
+                        failed.update(item["id"] for pending in retry + batches[i:] for item in pending)
+                        retry = []
+                    break
+                if attempt == 0 and (error.status is None or error.status >= 500):
+                    retry.append(batch)
+                else:
+                    failed.update(item["id"] for item in batch)
+            except ValidationError:
+                if attempt == 0:
+                    retry.append(batch)
+                else:
+                    failed.update(item["id"] for item in batch)
+        batches = retry
+
+    for entry in patterns.values():
         members = sorted(entry.pop("members"))
         topic = {by_id[id_]["topic"] for id_ in members}
         entry.update(
-            id=f"L{i}", question_ids=members, frequency=len(members),
+            question_ids=members, frequency=len(members),
             distinct_paper_count=len({by_id[id_]["paper_id"] for id_ in members}),
             topic=next(iter(topic)) if len(topic) == 1 else None,
         )
@@ -335,7 +429,7 @@ def classify_methods(questions, ask):
             by_id[id_]["logic_ids"].append(entry["id"])
             by_id[id_]["classification_status"] = "confirmed"
     for q in by_id.values():
-        if q["evidence_incomplete"]:
+        if q["evidence_incomplete"] or q["id"] in failed:
             q["classification_status"] = "uncertain"
     return list(patterns.values())
 
@@ -423,11 +517,14 @@ def analyse(pairs, stage, ask=ask_claude):
             warn("matching_unavailable", "Some answers could not be matched.", paper_id)
 
     stage("classifying")
-    patterns = []
-    try:
-        patterns = classify_methods(questions, ask)
-    except ClaudeError:
-        warn("classification_unavailable", "Subject, topic, and method classification could not finish.")
+    failed = set()
+    patterns = classify_methods(questions, ask, failed=failed)
+    classified_count = sum(q["question_status"] == "readable" and q["id"] not in failed for q in questions)
+    if failed:
+        if classified_count:
+            warn("classification_partial", f"Classification finished for {classified_count} questions. {len(failed)} could not be classified.")
+        else:
+            warn("classification_unavailable", "Subject, topic, and method classification could not finish.")
 
     for paper in papers:
         subjects = {q["subject"] for q in questions if q["paper_id"] == paper["id"] and q["subject"]}
@@ -435,9 +532,15 @@ def analyse(pairs, stage, ask=ask_claude):
             paper["subject"] = next(iter(subjects))
 
     result = dict(schema_version="1.0", papers=papers, questions=questions, logic_patterns=patterns, warnings=warnings)
-    if not any(w["code"] == "classification_unavailable" for w in warnings):
+    if classified_count:
+        def classify_templates(scope):
+            if (len(scope["questions"]) > 32
+                    or len(json.dumps(scope, ensure_ascii=False).encode("utf-8")) > 64 * 1024):
+                raise TemplateClassificationError("The template scope is too large for one request.")
+            return ask("template_groups", RESPONSE_SCHEMA, scope)
+
         try:
-            result = add_template_groups(result, lambda scope: ask("template_groups", RESPONSE_SCHEMA, scope))
+            result = add_template_groups(result, classify_templates)
         except (ClaudeError, TemplateClassificationError):
             warn("templates_unavailable", "Repeated-template classification could not finish.")
     stage("aggregating")
