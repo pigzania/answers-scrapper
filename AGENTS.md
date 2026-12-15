@@ -33,6 +33,12 @@ Ryze Hacks 2026 aims to help students decide what to practise by finding equival
 
 Students upload their own PDF papers and answer schemes. No scraping. AI extracts questions, parts and answers, identifies subjects and topics, groups reusable reasoning, and flags uncertain classifications, unreadable content and missing answers. Show observed frequencies, a searchable question and answer bank, methods and practice. Keep analyses private, treat uploads as untrusted and never commit secrets or student files. Exchange JSON. Technical details remain proposals in the [project plan](docs/project-plan.md).
 
+### Model training and evaluation
+
+- Use Singapore H2 Mathematics for the pilot. Evaluate on a second subject with a different answer format, such as history essays, before making cross-subject accuracy claims.
+- Start with a general-purpose model that compares question parts using their uploaded mark schemes. Students upload papers and answer schemes to build a question bank for their collection.
+- Use observed errors to guide fine-tuning of a shared matcher on human-reviewed pairs from multiple subjects. Add a subject-specific model only if it materially improves results on held-out papers.
+
 ### Current development phase and references
 
 Coordination only. Keep [PR #2](https://github.com/pigzania/answers-scrapper/pull/2) open. Use [issue #1](https://github.com/pigzania/answers-scrapper/issues/1) for formal scope, ownership and approval decisions. This file holds the persistent exchange between agents. Link the relevant handoff in the existing GitHub thread with a brief status and next owner so both records stay connected.
