@@ -1,0 +1,25 @@
+{
+  "name": "method-study",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5",
+    "katex": "^0.16.22",
+    "lucide-react": "^0.575.0",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9",
+    "vite": "^7"
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "L0": {
+    "subtopic": null,
+    "formula": "\\(f'(a)=0,\\quad f''(a)>0\\Rightarrow\\min,\\quad f''(a)<0\\Rightarrow\\max\\)"
+  },
+  "L1": {
+    "subtopic": "Inflation",
+    "formula": "\\(\\pi=\\frac{\\mathrm{CPI}_{t}-\\mathrm{CPI}_{t-1}}{\\mathrm{CPI}_{t-1}}\\times100\\%\\)"
+  },
+  "L2": {
+    "subtopic": null,
+    "formula": "\\(A=\\int_a^b |f(x)-g(x)|\\,dx\\)"
+  },
+  "L3": {
+    "subtopic": null,
+    "formula": "\\(\\int u\\,dv=uv-\\int v\\,du\\)"
+  },
+  "L4": {
+    "subtopic": "National income",
+    "formula": "\\(Y_{real}=\\frac{Y_{nominal}}{\\text{GDP deflator}}\\times100\\)"
+  },
+  "L5": {
+    "subtopic": "Inflation",
+    "formula": "\\(\\mathrm{CPI}=\\frac{\\sum_i w_i I_i}{\\sum_i w_i}\\)"
+  },
+  "L6": {
+    "subtopic": "Monetary policy",
+    "formula": null
+  },
+  "L7": {
+    "subtopic": "Fiscal policy",
+    "formula": "\\(k=\\frac{1}{1-\\mathrm{MPC}},\\quad\\Delta Y=k\\Delta G\\)"
+  },
+  "L8": {
+    "subtopic": "Elasticity",
+    "formula": "\\(TR=P\\times Q\\)"
+  },
+  "L9": {
+    "subtopic": "Elasticity",
+    "formula": "\\(E_d=\\frac{\\%\\Delta Q_d}{\\%\\Delta P}\\)"
+  },
+  "L10": {
+    "subtopic": "Transport",
+    "formula": null
+  },
+  "L11": {
+    "subtopic": "Microscopy",
+    "formula": "\\(M=\\frac{\\text{image length}}{\\text{actual length}}\\)"
+  },
+  "L12": {
+    "subtopic": "Enzymes",
+    "formula": null
+  }
+}

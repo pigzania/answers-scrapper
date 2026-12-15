@@ -1,0 +1,1052 @@
+import { useState, useRef, Fragment } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  UploadCloud,
+  Layers,
+  BookOpen,
+  Files,
+  Search,
+  Check,
+  Lightbulb,
+  Eye,
+  ChevronRight,
+  LayoutDashboard,
+  Network,
+  LibraryBig,
+} from 'lucide-react'
+import katex from 'katex'
+import 'katex/dist/katex.min.css'
+import '@fontsource-variable/dm-sans'
+import './style.css'
+import { Art } from './Art'
+import { Upload } from './Upload'
+import {
+  loadDemo,
+  summarise,
+  subjectOf,
+  topicOf,
+  unique,
+  type Summary,
+  type Result,
+  type Question,
+} from './data'
+
+type Method = Summary['patterns'][number]
+type View = 'Home' | 'Dashboard' | 'Logic explorer' | 'Question bank' | 'Upload'
+const tabs = ['Dashboard', 'Logic explorer', 'Question bank'] as const
+function MathText({ value }: { value: string | null }) {
+  return value?.split(/(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g).map((s, i) => {
+    if (i % 2 === 0) return <Fragment key={i}>{s}</Fragment>
+    try {
+      return (
+        <span
+          key={i}
+          dangerouslySetInnerHTML={{
+            __html: katex.renderToString(s.slice(2, -2), {
+              displayMode: s[1] === '[',
+              trust: false,
+              maxSize: 10,
+              maxExpand: 500,
+            }),
+          }}
+        />
+      )
+    } catch {
+      return s
+    }
+  })
+}
+function Filter({
+  name,
+  items,
+  value,
+  set,
+}: {
+  name: string
+  items: string[]
+  value: string
+  set: (v: string) => void
+}) {
+  return (
+    <select
+      aria-label={name}
+      value={value}
+      onChange={(e) => set(e.target.value)}
+    >
+      <option value="">All {name}</option>
+      {unique(items)
+        .sort()
+        .map((x) => (
+          <option key={x}>{x}</option>
+        ))}
+    </select>
+  )
+}
+function SearchBox({
+  query,
+  set,
+}: {
+  query: string
+  set: (s: string) => void
+}) {
+  return (
+    <label className="search">
+      <Search size={18} />
+      <input
+        aria-label="Search"
+        placeholder="Search…"
+        value={query}
+        onChange={(e) => set(e.target.value)}
+      />
+    </label>
+  )
+}
+function Ranking({ s, open }: { s: Summary; open: (m: Method) => void }) {
+  return (
+    <div className="panel rank">
+      <div className="line">
+        <h3>Most frequent patterns</h3>
+        <small>Questions · Paper coverage</small>
+      </div>
+      {s.patterns.slice(0, 6).map((m, i) => (
+        <button className="bar" key={m.id} onClick={() => open(m)}>
+          <span className="num">{i + 1}</span>
+          <strong>{m.name}</strong>
+          <span className="track">
+            <i style={{ width: (100 * m.count) / s.questions.length + '%' }} />
+          </span>
+          <b>{m.count}</b>
+          <small>
+            {m.coverage}/{s.papers.length} papers
+          </small>
+          <ChevronRight size={16} />
+        </button>
+      ))}
+      {!s.patterns.length && <p>No confirmed patterns yet.</p>}
+    </div>
+  )
+}
+function Dashboard({
+  s,
+  open,
+  visit,
+}: {
+  s: Summary
+  open: (m: Method) => void
+  visit?: (group: string, name: string) => void
+}) {
+  const [group, set] = useState(s.subject ? 'Topic' : 'Subject')
+  const { papers, questions, patterns } = s
+  const marks = questions.filter((q) => q.marks != null)
+  const key = (q: Question) =>
+    group === 'Subject'
+      ? subjectOf(q)
+      : group === 'Topic'
+        ? topicOf(q)
+        : papers.find((p) => p.id === q.paper_id)?.filename
+  const groups = unique(questions.map(key))
+    .map((k) => ({
+      name: k || 'Unknown',
+      count: questions.filter((q) => key(q) === k).length,
+    }))
+    .sort((a, b) => b.count - a.count)
+  return (
+    <>
+      <div className="metrics">
+        {[
+          papers.length,
+          questions.length,
+          patterns.length,
+          marks.length || !questions.length
+            ? marks.reduce((n, q) => n + q.marks!, 0)
+            : '—',
+        ].map((v, i) => {
+          const Icon = [Files, BookOpen, Layers, Check][i]
+          return (
+            <div className="panel metric" key={i}>
+              <Icon />
+              <div>
+                <small>
+                  {
+                    [
+                      'Papers analysed',
+                      'Questions extracted',
+                      'Logic patterns',
+                      'Known marks',
+                    ][i]
+                  }
+                </small>
+                <strong>{v}</strong>
+                {i === 3 && questions.length > marks.length && (
+                  <small>{questions.length - marks.length} unknown</small>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {papers.length > 0 && (
+        <>
+          <div className="columns">
+            <Ranking s={s} open={open} />
+            <div className="panel">
+              <div className="line">
+                <h3>Questions</h3>
+                <select
+                  aria-label="Distribution"
+                  value={group}
+                  onChange={(e) => set(e.target.value)}
+                >
+                  {(s.subject
+                    ? ['Topic', 'Paper']
+                    : ['Subject', 'Topic', 'Paper']
+                  ).map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              {groups.map(({ name, count }, i) => (
+                <button
+                  key={name}
+                  className="dist"
+                  onClick={() => visit?.(group, name!)}
+                >
+                  <div className="line">
+                    {name}
+                    <b>{count}</b>
+                  </div>
+                  <div className="track">
+                    <i
+                      style={{
+                        width: (100 * count) / questions.length + '%',
+                        background: [
+                          '#3c5ce7',
+                          '#16846a',
+                          '#f4ab39',
+                          '#9767ce',
+                        ][i % 4],
+                      }}
+                    />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="note">
+            Frequency counts questions using each method. One question can use
+            several. Coverage counts distinct analysed papers{' '}
+            {s.subject
+              ? 'with questions in this subject'
+              : 'across all subjects'}
+            . Past frequency does not predict future exams.
+          </p>
+        </>
+      )}
+    </>
+  )
+}
+function Steps({ m }: { m: Method }) {
+  return (
+    <ol>
+      {m.steps.map((v, i) => (
+        <li key={i}>
+          <MathText value={v} />
+        </li>
+      ))}
+    </ol>
+  )
+}
+type Route = {
+  subject: string
+  topic: string
+  logic: string
+  subtopic: string
+  filters: Record<string, string>
+  query: string
+}
+const initial: Route = {
+  subject: '',
+  topic: '',
+  logic: '',
+  subtopic: '',
+  filters: {},
+  query: '',
+}
+type Visit = (
+  topic: string,
+  logic?: string,
+  filters?: Record<string, string>,
+) => void
+const quantity = (n: number) => n + ' question' + (n === 1 ? '' : 's')
+const orders = {
+  Frequency: 'Frequency · high to low',
+  Low: 'Frequency · low to high',
+  Coverage: 'Paper coverage · high to low',
+  Name: 'Alphabetical · A–Z',
+  Reverse: 'Alphabetical · Z–A',
+}
+type Order = keyof typeof orders
+function Sort({
+  label,
+  value,
+  set,
+}: {
+  label: string
+  value: Order
+  set: (o: Order) => void
+}) {
+  return (
+    <label className="sort">
+      {label}
+      <select
+        value={value}
+        aria-label={label}
+        onChange={(e) => set(e.target.value as Order)}
+      >
+        {Object.entries(orders).map(([k, v]) => (
+          <option key={k} value={k}>
+            {v}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+type Ranked = { name: string; count: number; coverage: number }
+function compare(order: Order) {
+  return (a: Ranked, b: Ranked) => {
+    const alpha = a.name.localeCompare(b.name)
+    switch (order) {
+      case 'Name':
+        return alpha
+      case 'Reverse':
+        return -alpha
+      case 'Low':
+        return a.count - b.count || alpha
+      case 'Frequency':
+        return b.count - a.count || alpha
+      case 'Coverage':
+        return b.coverage - a.coverage || b.count - a.count || alpha
+    }
+  }
+}
+function Explorer({
+  s,
+  visit,
+  mastered,
+}: {
+  s: Summary
+  visit: Visit
+  mastered: string[]
+}) {
+  const [query, set] = useState('')
+  const [order, sort] = useState<Order>('Frequency')
+  const [topicOrder, sortTopics] = useState<Order>('Frequency')
+  const [selected, select] = useState('')
+  const search = query.trim().toLowerCase()
+  const topics = unique(s.questions.map(topicOf))
+    .filter((t) => !selected || selected === t)
+    .map((topic) => {
+      const questions = s.questions.filter((q) => topicOf(q) === topic)
+      const patterns = s.patterns
+        .map((p) => {
+          const related = p.related.filter((q) => topicOf(q) === topic)
+          return {
+            ...p,
+            related,
+            count: related.length,
+            coverage: unique(related.map((q) => q.paper_id)).length,
+          }
+        })
+        .filter(
+          (p) =>
+            p.count &&
+            [
+              topic,
+              p.name,
+              p.description,
+              p.guide?.subtopic,
+              ...p.steps,
+              ...p.related.map(subjectOf),
+            ]
+              .join(' ')
+              .toLowerCase()
+              .includes(search),
+        )
+      patterns.sort(compare(order))
+      return {
+        topic,
+        questions,
+        patterns,
+        name: topic,
+        count: questions.length,
+        coverage: unique(questions.map((q) => q.paper_id)).length,
+      }
+    })
+    .filter(
+      (t) =>
+        !search || t.patterns.length || t.topic.toLowerCase().includes(search),
+    )
+    .sort(compare(topicOrder))
+  return (
+    <>
+      <div className="filters explorer-tools">
+        <SearchBox query={query} set={set} />
+        <Filter
+          name="topics"
+          items={unique(s.questions.map(topicOf))}
+          value={selected}
+          set={select}
+        />
+        <Sort label="Sort topics" value={topicOrder} set={sortTopics} />
+        <Sort label="Sort methods" value={order} set={sort} />
+      </div>
+      <div className="line">
+        <h3>Topics</h3>
+        <small>
+          {topics.length} {topics.length === 1 ? 'topic' : 'topics'} ·{' '}
+          {quantity(topics.reduce((n, t) => n + t.count, 0))}
+        </small>
+      </div>
+      {topics.map(({ topic, questions, patterns, coverage }) => (
+        <details open key={topic} className="panel topic">
+          <summary>
+            <ChevronRight />
+            <strong>{topic}</strong>
+            <small>
+              {quantity(questions.length)} · {coverage}/{s.papers.length} papers
+            </small>
+          </summary>
+          {patterns.map((p) => (
+            <button
+              className="method"
+              key={p.id}
+              onClick={() => visit(topic, p.id)}
+            >
+              <span className="icon">
+                <Network />
+              </span>
+              <div>
+                {p.guide?.subtopic && (
+                  <small className="sub">{p.guide.subtopic}</small>
+                )}
+                <h3>{p.name}</h3>
+                <small>
+                  {!s.subject && unique(p.related.map(subjectOf)).join(' · ')}
+                  {mastered.includes(p.id) && ' Mastered ✓'}
+                </small>
+              </div>
+              <div>
+                <strong>{quantity(p.count)}</strong>
+                <small>
+                  {p.coverage}/{s.papers.length} papers
+                </small>
+              </div>
+              <ArrowUpRight />
+            </button>
+          ))}
+          {!patterns.length && (
+            <p>No matching confirmed methods for this topic.</p>
+          )}
+          <button className="link" onClick={() => visit(topic)}>
+            All questions in {topic} <ArrowRight />
+          </button>
+        </details>
+      ))}
+      {!topics.length && (
+        <p>No patterns found. Try a different search or subject.</p>
+      )}
+    </>
+  )
+}
+function Bank({
+  s,
+  route,
+  update,
+  visit,
+  browse,
+  mastered,
+  mark,
+  completed,
+  toggle,
+}: {
+  s: Summary
+  route: Route
+  update: (r: Route) => void
+  visit: Visit
+  browse: () => void
+  mastered: string[]
+  mark: (id: string) => void
+  completed: string[]
+  toggle: (id: string) => void
+}) {
+  const { topic, logic, filters, query, subtopic } = route
+  const inTopic = s.patterns.filter(
+    (p) => !topic || p.related.some((q) => topicOf(q) === topic),
+  )
+  const subtopics = unique(
+    inTopic.flatMap((p) => (p.guide?.subtopic ? [p.guide.subtopic] : [])),
+  )
+  const available = inTopic.filter(
+    (p) => !subtopic || p.guide?.subtopic === subtopic,
+  )
+  const selectSub = (v: string) =>
+    update({ ...initial, subject: s.subject, topic, subtopic: v })
+  const m = available.find((p) => p.id === logic)
+  const rows = s.all.map((q) => {
+    const p = s.papers.find((p) => p.id === q.paper_id)!
+    const methods = s.patterns.filter((m) => m.related.includes(q))
+    const tags: Record<string, string[]> = {
+      papers: [p.filename],
+      years: [String(p.year ?? 'Unknown')],
+      schools: [p.school || 'Unknown'],
+      levels: [p.education_level || 'Unknown'],
+      marks: [String(q.marks ?? 'Unknown')],
+    }
+    return { q, p, methods, tags }
+  })
+  const scoped = rows.filter(
+    ({ q, methods }) =>
+      (!topic || topicOf(q) === topic) &&
+      (!subtopic || methods.some((p) => p.guide?.subtopic === subtopic)) &&
+      (!logic || methods.some((p) => p.id === logic)),
+  )
+  const list = scoped.filter(
+    ({ q, tags }) =>
+      Object.entries(filters).every(([k, v]) => !v || tags[k].includes(v)) &&
+      [
+        q.question_number,
+        q.stem,
+        q.question,
+        subjectOf(q),
+        topicOf(q),
+        ...q.logic_ids.map((id) => s.patterns.find((p) => p.id === id)?.name),
+        ...Object.values(tags).flat(),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.toLowerCase().trim()),
+  )
+  return (
+    <>
+      <div className="crumbs">
+        <button onClick={browse}>{s.subject || 'All Subjects'}</button>
+        {topic && (
+          <>
+            <ChevronRight />
+            <button onClick={() => visit(topic)}>{topic}</button>
+          </>
+        )}
+        {subtopic && (
+          <>
+            <ChevronRight />
+            <button onClick={() => selectSub(subtopic)}>{subtopic}</button>
+          </>
+        )}
+        {m && (
+          <>
+            <ChevronRight />
+            <strong>{m.name}</strong>
+          </>
+        )}
+      </div>
+      {m && (
+        <article className="panel detail">
+          <div className="line">
+            <span className="badge">Answering logic</span>
+            <small>
+              {quantity(m.count)} · {m.coverage} of {s.papers.length} papers in{' '}
+              {s.subject || 'all subjects'}
+            </small>
+          </div>
+          <h2>{m.name}</h2>
+          <small>
+            {unique(m.related.map(subjectOf)).join(' · ')} ·{' '}
+            {topic || 'Across topics'} {subtopic && ' / ' + subtopic}
+          </small>
+          {m.guide && <h3>When to use it</h3>}
+          <p>
+            <MathText value={m.description} />
+          </p>
+          {m.guide?.formula && (
+            <div className="formula">
+              <MathText value={m.guide.formula} />
+            </div>
+          )}
+          <h3>Answering steps</h3>
+          <Steps m={m} />
+          <div className="actions">
+            <button
+              className="primary"
+              onClick={() => document.getElementById('practice')?.focus()}
+            >
+              Practise related questions <ArrowRight />
+            </button>
+            <button
+              aria-pressed={mastered.includes(m.id)}
+              className="secondary"
+              onClick={() => mark(m.id)}
+            >
+              {mastered.includes(m.id) ? 'Mastered ✓' : 'Mark as mastered'}
+            </button>
+          </div>
+        </article>
+      )}
+      <h3 tabIndex={-1} id="practice">
+        {m ? 'Related questions' : 'Filter questions'}
+      </h3>
+      <div className="filters">
+        <Filter
+          name="topics"
+          items={s.all.map(topicOf)}
+          value={topic}
+          set={(v) => visit(v)}
+        />
+        {topic && subtopics.length > 0 && (
+          <Filter
+            name="subtopics"
+            items={subtopics}
+            value={subtopic}
+            set={selectSub}
+          />
+        )}
+        <select
+          aria-label="patterns"
+          value={logic}
+          onChange={(e) =>
+            e.target.value ? visit(topic, e.target.value) : selectSub(subtopic)
+          }
+        >
+          <option value="">All patterns</option>
+          {available.map((p) => (
+            <option value={p.id} key={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <SearchBox query={query} set={(v) => update({ ...route, query: v })} />
+        {Object.keys(rows[0]?.tags || {}).map((k) => {
+          const items = unique(scoped.flatMap((r) => r.tags[k]))
+          return (
+            items.some((i) => i !== 'Unknown') && (
+              <Filter
+                key={k}
+                name={k}
+                items={items}
+                value={filters[k] || ''}
+                set={(v) =>
+                  update({ ...route, filters: { ...filters, [k]: v } })
+                }
+              />
+            )
+          )
+        })}
+        <button
+          className="link"
+          onClick={() => {
+            visit('')
+          }}
+        >
+          Reset
+        </button>
+      </div>
+      <p>
+        {quantity(list.length)} ·{' '}
+        {list.filter(({ q }) => completed.includes(q.id)).length} completed this
+        session
+      </p>
+      {!list.length && (
+        <p>No questions found. Reset filters or try a different search.</p>
+      )}
+      {list.map(({ q, p, methods }) => (
+        <article className="panel question" key={q.id}>
+          <div className="line">
+            <small>
+              {subjectOf(q)} · {topicOf(q)} · {p.filename}{' '}
+              {q.source_page && '· p. ' + q.source_page} · Q{q.question_number}
+            </small>
+            <strong>{q.marks ?? '—'} marks</strong>
+          </div>
+          {q.stem && (
+            <p>
+              <MathText value={q.stem} />
+            </p>
+          )}
+          <h3>
+            <MathText value={q.question || 'Unreadable question'} />
+          </h3>
+          {q.question && (
+            <textarea
+              aria-label={'Attempt ' + q.question_number}
+              placeholder="Write your attempt here…"
+            />
+          )}
+          {methods.length ? (
+            <details>
+              <summary>
+                <Lightbulb /> Show reasoning hints
+              </summary>
+              {methods.map((m) => (
+                <div key={m.id}>
+                  <button
+                    className="link"
+                    onClick={() => visit(topicOf(q), m.id)}
+                  >
+                    {m.name} <ArrowUpRight />
+                  </button>
+                  <Steps m={m} />
+                </div>
+              ))}
+            </details>
+          ) : (
+            <p>Classification {q.classification_status}</p>
+          )}
+          {q.answer_status === 'matched' ? (
+            <details>
+              <summary>
+                <Eye /> Reveal{' '}
+                {q.answer_kind === 'rubric' ? 'marking rubric' : 'answer'}
+              </summary>
+              <p>
+                <MathText value={q.answer} />
+              </p>
+              <small>
+                {q.answer_kind?.replaceAll('_', ' ')} ·{' '}
+                {p.answer_scheme_filename}{' '}
+                {q.answer_source_page && '· p. ' + q.answer_source_page}
+              </small>
+            </details>
+          ) : (
+            <p>Answer {q.answer_status}</p>
+          )}
+          <button
+            className="link"
+            aria-pressed={completed.includes(q.id)}
+            onClick={() => toggle(q.id)}
+          >
+            <Check /> {completed.includes(q.id) ? 'Completed' : 'Mark complete'}
+          </button>
+        </article>
+      ))}
+    </>
+  )
+}
+const empty: Result = {
+  schema_version: '1.0',
+  papers: [],
+  questions: [],
+  logic_patterns: [],
+  warnings: [],
+}
+const emptyCopy = {
+  Dashboard: [
+    'No papers analysed yet',
+    'Upload your papers to see which answering methods appear most often.',
+  ],
+  'Logic explorer': [
+    'No patterns yet',
+    'Analyse your papers to discover shared reasoning steps across questions.',
+  ],
+  'Question bank': [
+    'No questions yet',
+    'Upload a paper and its answer scheme to practise questions and reveal answers.',
+  ],
+}
+function useWorkspace() {
+  const [route, update] = useState<Route>(initial)
+  const [result, setResult] = useState<Result | null>(null)
+  const [completed, complete] = useState<string[]>([])
+  const [mastered, master] = useState<string[]>([])
+  function reset(next: Result | null) {
+    update(initial)
+    setResult(next)
+    complete([])
+    master([])
+  }
+  return { route, update, result, reset, completed, complete, mastered, master }
+}
+function App() {
+  const [page, view] = useState<View>('Home')
+  const student = useWorkspace()
+  const demo = useWorkspace()
+  const inDemo = demo.result !== null
+  const { route, update, result, completed, complete, mastered, master } =
+    inDemo ? demo : student
+  const data = result ?? empty
+  const [demoError, setDemoError] = useState(false)
+  const pending = useRef(0)
+  const s = summarise(data, route.subject)
+  const go = (v: View) => {
+    pending.current++
+    setDemoError(false)
+    if (v === 'Upload') demo.reset(null)
+    view(v)
+    window.scrollTo(0, 0)
+  }
+  async function preview() {
+    const request = ++pending.current
+    try {
+      const examples = await loadDemo()
+      if (request !== pending.current) return
+      demo.reset(examples)
+      go('Dashboard')
+    } catch {
+      if (request === pending.current) setDemoError(true)
+    }
+  }
+  const explore = (
+    <button className="secondary" onClick={preview}>
+      Explore demo <ArrowRight />
+    </button>
+  )
+  const selectSubject = (subject: string) => {
+    if (subject !== route.subject) update({ ...initial, subject })
+  }
+  const visit: Visit = (topic, logic = '', filters = {}) => {
+    const method = s.patterns.find((p) => p.id === logic)
+    const topics = unique(method?.related.map(topicOf) ?? [])
+    const subtopic = method?.guide?.subtopic || ''
+    update({
+      ...initial,
+      subject: route.subject,
+      topic: topic || (topics.length === 1 ? topics[0] : ''),
+      logic,
+      filters,
+      subtopic,
+    })
+    go('Question bank')
+  }
+  const open = (m: Method) => visit('', m.id)
+  const distribution = (group: string, name: string) => {
+    if (group === 'Subject') selectSubject(name)
+    else if (group === 'Topic') visit(name)
+    else visit('', '', { papers: name })
+  }
+  const flip = (a: string[], k: string) =>
+    a.includes(k) ? a.filter((v) => v !== k) : [...a, k]
+  const upload = (
+    <button className="primary" onClick={() => go('Upload')}>
+      <UploadCloud /> Upload papers
+    </button>
+  )
+  return (
+    <>
+      <header>
+        <div className="wrap nav">
+          <button className="brand" onClick={() => go('Home')}>
+            <span>
+              <Layers />
+            </span>
+            Method
+          </button>
+          <nav>
+            {tabs.map((v, i) => {
+              const Icon = [LayoutDashboard, Network, LibraryBig][i]
+              return (
+                <button
+                  key={v}
+                  aria-current={v === page ? 'page' : undefined}
+                  onClick={() => go(v)}
+                >
+                  <Icon />
+                  {v}
+                </button>
+              )
+            })}
+          </nav>
+          {upload}
+        </div>
+      </header>
+      <main>
+        {demoError && (
+          <p role="alert" className="wrap warning">
+            Could not load the demo. Please try again.
+          </p>
+        )}
+        {inDemo && (
+          <div className="demo-banner">
+            <div className="wrap line">
+              <strong>Demo mode · Synthetic examples</strong>
+              <button
+                className="secondary"
+                onClick={() => {
+                  demo.reset(null)
+                  go('Dashboard')
+                }}
+              >
+                Exit Demo
+              </button>
+            </div>
+          </div>
+        )}
+        <div hidden={page !== 'Upload'}>
+          <Upload
+            done={(d) => {
+              student.reset(d)
+              if (!inDemo) go('Dashboard')
+            }}
+            preview={preview}
+          />
+        </div>
+        {page === 'Home' ? (
+          <>
+            <div className="hero">
+              <div className="wrap intro">
+                <div>
+                  <div className="eyebrow">
+                    <span /> AI-powered revision
+                  </div>
+                  <h1>
+                    Spot the patterns.
+                    <br />
+                    <em>Study smarter.</em>
+                  </h1>
+                  <p>
+                    Turn past papers into a revision plan. Find questions that
+                    use the same reasoning, even when the wording and topics
+                    change.
+                  </p>
+                  <div className="actions">
+                    {upload}
+                    {inDemo ? (
+                      <button
+                        className="secondary"
+                        onClick={() => go('Dashboard')}
+                      >
+                        View demo
+                      </button>
+                    ) : (
+                      explore
+                    )}
+                  </div>
+                </div>
+                <Art />
+              </div>
+            </div>
+            <section className="wrap preview">
+              <h2>How it works</h2>
+              <div className="cards">
+                <article className="panel">
+                  <span className="badge">01</span>
+                  <h3>Upload your papers</h3>
+                  <p>
+                    Pair each exam PDF with its answer scheme. You can include
+                    different subjects in one batch.
+                  </p>
+                </article>
+                <article className="panel">
+                  <span className="badge">02</span>
+                  <h3>Find recurring methods</h3>
+                  <p>
+                    See which questions call for the same reasoning and how
+                    often each method appears across your papers.
+                  </p>
+                </article>
+                <article className="panel">
+                  <span className="badge">03</span>
+                  <h3>Practise by pattern</h3>
+                  <p>
+                    Choose a method, try related questions and reveal the steps
+                    or answer when you need them.
+                  </p>
+                </article>
+              </div>
+            </section>
+          </>
+        ) : (
+          page !== 'Upload' && (
+            <section
+              key={inDemo ? 'demo' : 'student'}
+              className="wrap workspace"
+            >
+              <div className="line">
+                <h1>{page}</h1>
+                <span className="badge">
+                  {inDemo
+                    ? 'Demo data'
+                    : result
+                      ? 'Your analysis'
+                      : 'Your workspace'}
+                </span>
+              </div>
+              {result && (
+                <div className="subjects" role="group" aria-label="Subjects">
+                  {['', ...s.subjects].map((subject) => (
+                    <button
+                      key={subject}
+                      aria-pressed={subject === route.subject}
+                      onClick={(e) => {
+                        selectSubject(subject)
+                        e.currentTarget.scrollIntoView({
+                          inline: 'nearest',
+                          block: 'nearest',
+                        })
+                      }}
+                    >
+                      {subject || 'All Subjects'}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {(s.warnings.length > 0 ||
+                (!s.subject && s.papers.length < data.papers.length)) && (
+                <div className="warning">
+                  {!s.subject && (
+                    <strong>
+                      {s.papers.length} of {data.papers.length} papers analysed
+                    </strong>
+                  )}
+                  {s.warnings.map((w, i) => (
+                    <div key={i}>{w.message}</div>
+                  ))}
+                </div>
+              )}
+              {!result ? (
+                <>
+                  {page === 'Dashboard' && <Dashboard s={s} open={open} />}
+                  <div className="panel empty">
+                    <h2>{emptyCopy[page][0]}</h2>
+                    <p>{emptyCopy[page][1]}</p>
+                    <div className="actions">
+                      {upload}
+                      {explore}
+                    </div>
+                  </div>
+                </>
+              ) : page === 'Dashboard' ? (
+                <Dashboard
+                  key={s.subject}
+                  s={s}
+                  open={open}
+                  visit={distribution}
+                />
+              ) : page === 'Logic explorer' ? (
+                <Explorer
+                  s={s}
+                  key={s.subject}
+                  visit={visit}
+                  mastered={mastered}
+                />
+              ) : (
+                <Bank
+                  s={s}
+                  visit={visit}
+                  route={route}
+                  update={update}
+                  browse={() => go('Logic explorer')}
+                  mastered={mastered}
+                  mark={(k) => master(flip(mastered, k))}
+                  completed={completed}
+                  toggle={(k) => complete(flip(completed, k))}
+                />
+              )}
+            </section>
+          )
+        )}
+      </main>
+    </>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

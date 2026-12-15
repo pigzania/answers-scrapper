@@ -1,0 +1,211 @@
+// Local view types for the proposed result format, independent of demo content.
+type Paper = {
+  id: string
+  filename: string
+  status: string
+  school: string | null
+  education_level: string | null
+  year: number | null
+  subject: string | null
+  answer_scheme_filename: string | null
+  duplicate_of: string | null
+}
+export type Question = {
+  id: string
+  paper_id: string
+  question_number: string
+  question_status: string
+  answer: string | null
+  answer_status: string
+  answer_kind: string | null
+  answer_source_page: number | null
+  logic_ids: string[]
+  classification_status: string
+  stem: string | null
+  marks: number | null
+  topic: string | null
+  subject: string | null
+  question: string | null
+  source_page: number | null
+}
+type Pattern = {
+  id: string
+  name: string
+  description: string
+  steps: string[]
+  question_ids: string[]
+  frequency: number
+  distinct_paper_count: number
+  topic: string | null
+  guide?: { subtopic: string | null; formula: string | null }
+}
+export type Result = {
+  schema_version: string
+  papers: Paper[]
+  questions: Question[]
+  logic_patterns: Pattern[]
+  warnings: {
+    message: string
+    paper_id?: string | null
+    question_id?: string | null
+  }[]
+}
+export async function loadDemo(): Promise<Result> {
+  const [{ default: data }, { default: guides }] = await Promise.all([
+    import('./demo.json'),
+    import('./examples.json'),
+  ])
+  // Frontend-only teaching notes. Never match live method IDs to the fixture.
+  return {
+    ...data,
+    logic_patterns: data.logic_patterns.map((p) => ({
+      ...p,
+      guide: guides[p.id as keyof typeof guides],
+    })),
+  }
+}
+export const unique = <T>(values: T[]) => Array.from(new Set(values))
+export const subjectOf = (q: Question) => q.subject?.trim() || 'Unknown'
+export const topicOf = (q: Question) => q.topic?.trim() || 'Unclassified'
+export function summarise(data: Result, subject = '') {
+  const analysed = new Set(
+    data.papers.filter((p) => p.status === 'analysed').map((p) => p.id),
+  )
+  const source = data.questions.filter((q) => analysed.has(q.paper_id))
+  const subjects = unique(source.map(subjectOf)).sort()
+  const all = subject ? source.filter((q) => subjectOf(q) === subject) : source
+  const ids = new Set(all.map((q) => q.paper_id))
+  const papers = data.papers.filter(
+    (p) => analysed.has(p.id) && (!subject || ids.has(p.id)),
+  )
+  const warnings = data.warnings.filter(
+    (w) =>
+      !subject ||
+      (w.question_id
+        ? all.some((q) => q.id === w.question_id)
+        : !w.paper_id || ids.has(w.paper_id)),
+  )
+  const questions = all.filter((q) => q.question_status === 'readable')
+  const patterns = data.logic_patterns
+    .map((m) => {
+      const related = questions.filter(
+        (q) =>
+          q.classification_status === 'confirmed' && q.logic_ids.includes(m.id),
+      )
+      return {
+        ...m,
+        related,
+        count: related.length,
+        coverage: unique(related.map((q) => q.paper_id)).length,
+      }
+    })
+    .filter((m) => m.count)
+    .sort((a, b) => b.count - a.count)
+  return { papers, questions, patterns, all, subject, subjects, warnings }
+}
+export type Summary = ReturnType<typeof summarise>
+export type Row = { paper: File; scheme?: File }
+export async function validate(files: File[], existing: File[]) {
+  const seen = [...existing]
+  for (const f of files) {
+    if (!/\.pdf$/i.test(f.name) || !f.size)
+      throw Error(f.name + ' must be a non-empty PDF.')
+    if (f.size > 10 * 1024 ** 2) throw Error(f.name + ' exceeds 10 MiB.')
+    if (!(await f.slice(0, 5).text()).startsWith('%PDF-'))
+      throw Error(f.name + ' has no PDF header.')
+    if (
+      seen.some(
+        (x) =>
+          x.name === f.name &&
+          x.size === f.size &&
+          x.lastModified === f.lastModified,
+      )
+    )
+      throw Error(f.name + ' is already selected.')
+    seen.push(f)
+  }
+  if (seen.reduce((n, f) => n + f.size, 0) > 40 * 1024 ** 2)
+    throw Error('Select up to 40 MiB in total.')
+}
+const base = '/api/v1/analyses'
+export async function analyse(
+  rows: Row[],
+  report: (s: string) => void,
+  signal: AbortSignal,
+): Promise<Result> {
+  const form = new FormData()
+  const papers = rows.map(({ paper, scheme }, i) => {
+    const paper_field = 'paper_' + i,
+      answer_scheme_field = scheme ? 'scheme_' + i : null
+    form.append(paper_field, paper)
+    if (scheme && answer_scheme_field) form.append(answer_scheme_field, scheme)
+    return { id: 'P' + (i + 1), paper_field, answer_scheme_field }
+  })
+  form.append('manifest', JSON.stringify({ papers }))
+  const unavailable =
+    'Analysis service unavailable. Your selection is still here. Retry later or open the separate demo.'
+  async function read(r: Response) {
+    if (r.status === 410) throw Error('Analysis expired. Please submit again.')
+    const body = await r.json().catch(() => null)
+    if (!r.ok || !body) throw Error(body?.error?.message || unavailable)
+    return body
+  }
+  report('Uploading papers')
+  const job = await read(
+    await fetch(base, {
+      method: 'POST',
+      body: form,
+      signal,
+      redirect: 'error',
+    }),
+  )
+  if (!job.analysis_id || !job.access_token) throw Error(unavailable)
+  const url = base + '/' + encodeURIComponent(job.analysis_id)
+  let delay = 3000
+  report('Queued')
+  while (!signal.aborted) {
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    signal.throwIfAborted()
+    const r = await fetch(url, {
+      signal,
+      headers: { Authorization: 'Bearer ' + job.access_token },
+      cache: 'no-store',
+      redirect: 'error',
+    }).catch(() => null)
+    if (!r || [429, 502, 503, 504].includes(r.status)) {
+      const retry = r?.headers.get('Retry-After')
+      delay = Math.max(
+        3000,
+        Number(retry) * 1000 ||
+          (retry ? Date.parse(retry) - Date.now() : 0) ||
+          0,
+      )
+      report('Waiting to reconnect')
+      continue
+    }
+    delay = 3000
+    const state = await read(r)
+    if (state.status === 'failed')
+      throw Error(state.error?.message || 'Analysis failed.')
+    if (state.status === 'completed') {
+      const d = state.result
+      if (
+        d?.schema_version !== '1.0' ||
+        ![d.papers, d.questions, d.logic_patterns, d.warnings].every(
+          Array.isArray,
+        )
+      )
+        throw Error('Unsupported analysis format.')
+      try {
+        summarise(d)
+      } catch {
+        throw Error('Incomplete analysis data.')
+      }
+      return d
+    }
+    if (!['queued', 'processing'].includes(state.status))
+      throw Error('Unknown analysis status.')
+    report(state.stage || state.status)
+  }
+  throw Error('Stopped')
+}
