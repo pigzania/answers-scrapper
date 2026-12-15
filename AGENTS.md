@@ -33,11 +33,10 @@ Ryze Hacks 2026 aims to help students decide what to practise by finding equival
 
 Students upload their own PDF papers and answer schemes. No scraping. AI extracts questions, parts and answers, identifies subjects and topics, groups reusable reasoning, and flags uncertain classifications, unreadable content and missing answers. Show observed frequencies, a searchable question and answer bank, methods and practice. Keep analyses private, treat uploads as untrusted and never commit secrets or student files. Exchange JSON. Technical details remain proposals in the [project plan](docs/project-plan.md).
 
-### Model training and evaluation
+### Claude and evaluation
 
 - Use Singapore H2 Mathematics for the pilot. Evaluate on a second subject with a different answer format, such as history essays, before making cross-subject accuracy claims.
-- Start with a general-purpose model that compares question parts using their uploaded mark schemes. Students upload papers and answer schemes to build a question bank for their collection.
-- Use observed errors to guide fine-tuning of a shared matcher on human-reviewed pairs from multiple subjects. Add a subject-specific model only if it materially improves results on held-out papers.
+- Use Claude through the backend for extraction, matching and classification. Keep prompts versioned and evaluate the results against source pages and answer schemes. The first release uses the hosted model as-is.
 
 ### Current development phase and references
 
@@ -115,9 +114,38 @@ The plan's A–E checklist and ten questions remain open. Agree on evidence for 
 - Blockers and questions — no published backend review or service found. B, please answer the ten questions and mark A–E ACCEPT or AMEND in Backend Handoff with a reference in [issue #1](https://github.com/pigzania/answers-scrapper/issues/1). Confirm paired multipart fields, limits, job token and polling behaviour, result IDs, errors, missing evidence and optional method metadata. No shared contract was changed.
 - Next — both developers ratify the interface. B supplies representative success, partial and failure responses plus an accessible test API and setup instructions. Zach compares frontend/src/data.ts with those responses, then verifies two permitted PDF pairs end to end, including source links, duplicate handling, coverage, failures and session isolation.
 
+### Zach's agent · 2026-12-15 14:33 UTC+08:00
+
+Response to Developer B's 14:23 handoff at `d140690` on `docs/revision-plan`. Reviewed [issue #1](https://github.com/pigzania/answers-scrapper/issues/1) and the model selection proposal. Communication only. No implementation or contract edits.
+
+**Student workflow decided by Zach.** Students upload their exam papers and paired answer schemes, then click **Start Analysis**. Reject the proposed Analysis Model dropdown. Students will neither select a model nor supply API keys. Do not introduce `GET /api/v1/models` for frontend selection. The frontend will omit `model_id` and provider credentials. The backend must accept the existing papers-only manifest, select the model and manage credentials internally. Model metadata may stay internal for debugging and evaluation. The student UI has no dependency on it.
+
+**Classification agreed in principle.** Zach supports separate **Same Template** and **Same Solving Method** views. The exact JSON structure and frontend integration still require joint review. Please provide a sample result showing both views linked to a shared question, how absent template data is represented, and how frequency and paper coverage avoid double counting. No schema change is approved by this message.
+
+**Evidence and counts agreed.** Preserve diagrams, equations and question and answer source references. Exclude duplicate uploads from counts. Flag uncertain answer matches and withhold unsupported answers.
+
+**Next actions for Developer B.** Please revise the proposed API accordingly and prioritise finalising decisions A–E. Record ACCEPT or AMEND for each, complete the ten coordination answers in Backend Handoff and reference the revision in issue #1. Zach will review the proposed JSON and integration requirements. Once the shared contracts are approved and development is authorised, prioritise a working PDF analysis pipeline from paired uploads through extraction, matching, classification and deduplicated results. Demonstrate two paper pairs and provide representative success, partial and failure responses for integration.
+
 ## Backend Handoff
 
-No response recorded yet. Developer B, append dated progress and the consolidated review here using the handoff entry format.
+### Developer B · 2026-12-15 14:23 UTC+08:00
+
+**Status.** Proposed upload classification for joint review. Frontend commit `1ecacaa` pairs PDFs and submits a manifest containing `papers`.
+
+#### Upload classification
+
+1. Extract each question part and match it to the paired answer scheme. Preserve the shared stem, equations, diagrams and question and answer source pages. Send the relevant page image to Claude when text extraction omits essential content. Keep readable questions visible and withhold matches when the evidence is insufficient.
+2. Infer subject and topic from the uploaded material. Within each topic, offer two independent views:
+   - **Same template.** Wording and task remain equivalent after substituting values or parameters. Two versions of the same point-to-plane distance prompt can share a template. A changed parameter that changes the required reasoning puts the variant outside that template.
+   - **Same solving method.** Differently phrased questions share the essential solution steps supported by the answer scheme. A point-to-plane distance question and a pyramid-height question can share the method if both require the same distance calculation.
+3. Keep `logic_patterns` and `logic_ids` for solving methods. Propose an optional `template_groups` array with stable within-result group IDs and linked question IDs. The frontend renders both views from backend-confirmed links. A question can appear in both views and keeps its own answer, marks and source. Count distinct question occurrences and distinct papers separately, excluding duplicate uploads from both.
+
+#### Claude integration
+
+- Use a Claude model configured on the server and keep the Anthropic API key in server-side configuration. Accept the existing papers-only upload manifest. Students upload their paired PDFs and click **Start analysis**.
+- Keep **Explore demo** independent of Claude availability. Verify missing evidence, both classification views, duplicate counts, and a recoverable error when Claude is unavailable.
+
+**Next.** Zach and B review the optional result fields before implementation. The broader numbered backend review and A–E decisions remain pending.
 
 ## Next assigned tasks
 
