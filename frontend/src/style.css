@@ -614,6 +614,18 @@ input[type='file'] {
   color: #596780;
   margin-bottom: 8px;
 }
+.combined-upload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  cursor: pointer;
+}
+.combined-upload input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
 .upload-pair .attach {
   padding: 14px;
   border: 1px dashed #9babec;

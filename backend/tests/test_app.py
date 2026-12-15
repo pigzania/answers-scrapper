@@ -6,7 +6,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
 
-from backend.analysis import Pdf, page_windows
+from backend.analysis import Pdf, page_windows, pairing_status
 from backend.app import create_app
 from backend.claude import ClaudeError
 
@@ -22,9 +22,13 @@ def make_pdf(title, pages=1):
 
 
 class FakeClaude:
-    def __init__(self, fail_templates=False):
+    def __init__(self, fail_templates=False, mismatch=False, missing_entries=False, wrong_paper_number=False):
         self.fail_templates = fail_templates
+        self.mismatch = mismatch
+        self.missing_entries = missing_entries
+        self.wrong_paper_number = wrong_paper_number
         self.tasks = []
+        self.document_modes = []
 
     def __call__(self, task, schema, inputs, document=None, *, timeout):
         self.tasks.append(task)
@@ -32,6 +36,7 @@ class FakeClaude:
             raise AssertionError("Unexpected provider timeout")
         if task in {"questions", "answer_scheme"}:
             name = PdfReader(BytesIO(document)).metadata.title
+            self.document_modes.append((name, task, inputs["document_mode"]))
             if task == "questions":
                 if name.startswith("paper-") and name[6:].isdigit():
                     value = int(name[6:])
@@ -39,6 +44,7 @@ class FakeClaude:
                     value = 3 if name == "paper-a" else 5
                 return {
                     "school": "Demo School", "year": 2025, "education_level": "H2",
+                    "paper_number": 1,
                     "parts": [{
                         "section": "A", "question_number": "1(a)", "stem": None,
                         "question": f"Find the area of a square with side length {value}.",
@@ -50,11 +56,19 @@ class FakeClaude:
                 answer = f"{value}² = {value ** 2}"
             else:
                 answer = "3² = 9" if name == "key-a" else "5² = 25"
-            return {"entries": [{
+            if self.missing_entries:
+                return {"entries": []}
+            return {"school": "Demo School", "paper_number": 2 if self.wrong_paper_number else 1, "entries": [{
                 "section": "A", "covered_numbers": ["Question 1(a)"], "anchor_text": None,
                 "answer": answer,
-                "answer_kind": "worked_solution", "source_pages": [1], "unreadable": False,
+                "answer_kind": "worked_solution", "source_pages": [2 if name == "combined" else 1], "unreadable": False,
             }]}
+        if task == "pairing":
+            return {
+                "status": "mismatched" if self.mismatch else "compatible",
+                "question_ids": [inputs["questions"][0]["id"]],
+                "answer_ids": [inputs["answers"][0]["id"]],
+            }
         if task == "matching":
             return {"matches": [{
                 "question_id": item["question_id"], "answer_ids": [item["candidates"][0]["id"]],
@@ -159,8 +173,96 @@ class UploadServiceTest(unittest.TestCase):
         self.assertEqual(result["template_groups"][0]["question_ids"], ["P1-Q1", "P2-Q1"])
         self.assertEqual(fake.tasks, [
             "questions", "answer_scheme", "questions", "answer_scheme",
-            "matching", "matching", "methods", "template_groups",
+            "pairing", "matching", "pairing", "matching", "methods", "template_groups",
         ])
+
+    def test_combined_pdf_preserves_distinct_source_pages_and_uploads_once(self):
+        files = {"paper": ("combined.pdf", make_pdf("combined", 2), "application/pdf")}
+        rows = [dict(id="P1", paper_field="paper", answer_scheme_field=None, answers_in_paper=True)]
+        fake = FakeClaude()
+        with TestClient(create_app(ask=fake, ready=lambda: True)) as client:
+            response = client.post("/api/v1/analyses", files=files,
+                                   data={"manifest": json.dumps({"papers": rows})})
+            self.assertEqual(response.status_code, 202, response.text)
+            result = completed(client, response.json()).json()["result"]
+        self.assertEqual(fake.document_modes, [
+            ("combined", "questions", "combined"), ("combined", "answer_scheme", "combined"),
+        ])
+        self.assertEqual(result["papers"][0]["answer_scheme_filename"], "combined.pdf")
+        self.assertEqual(result["papers"][0]["answer_scheme_status"], "matched")
+        question, = result["questions"]
+        self.assertEqual(question["source_pages"], [1])
+        self.assertEqual(question["answer_source_pages"], [2])
+
+    def test_rejects_combined_mode_with_a_separate_sheet(self):
+        pdf = make_pdf("exam")
+        files = {name: (f"{name}.pdf", pdf, "application/pdf") for name in ("paper", "key")}
+        rows = [dict(id="P1", paper_field="paper", answer_scheme_field="key", answers_in_paper=True)]
+        with TestClient(create_app(ready=lambda: True)) as client:
+            response = client.post("/api/v1/analyses", files=files,
+                                   data={"manifest": json.dumps({"papers": rows})})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["paper_id"], "P1")
+
+    def test_mismatched_sheets_are_reported_and_never_used(self):
+        for fake in (FakeClaude(mismatch=True), FakeClaude(wrong_paper_number=True)):
+            with self.subTest(model_finds_mismatch=fake.mismatch):
+                with TestClient(create_app(ask=fake, ready=lambda: True)) as client:
+                    response = completed(client, submit(client, include_duplicate=False).json()).json()
+                self.assertEqual(response["status"], "completed")
+                result = response["result"]
+                self.assertEqual([p["answer_scheme_status"] for p in result["papers"]], ["mismatched"] * 2)
+                self.assertEqual([(q["answer_status"], q["answer"]) for q in result["questions"]],
+                                 [("mismatched", None)] * 2)
+                self.assertEqual({w["paper_id"] for w in result["warnings"] if w["code"] == "mismatched_scheme"},
+                                 {"P1", "P2"})
+                self.assertNotIn("matching", fake.tasks)
+
+    def test_missing_entries_are_not_reported_as_a_wrong_sheet(self):
+        with TestClient(create_app(ask=FakeClaude(missing_entries=True), ready=lambda: True)) as client:
+            response = completed(client, submit(client, include_duplicate=False).json()).json()
+        result = response["result"]
+        self.assertEqual([p["answer_scheme_status"] for p in result["papers"]], ["unverified"] * 2)
+        self.assertFalse(any(w["code"] == "mismatched_scheme" for w in result["warnings"]))
+
+    def test_single_conflict_in_multi_part_sample_leaves_sheet_for_entry_review(self):
+        questions = [
+            dict(id=f"Q{i}", question_status="readable", evidence_incomplete=False,
+                 section="A", question_number=str(i), question="Find x.", stem=None)
+            for i in range(1, 3)
+        ]
+        entries = [
+            dict(section="A", covered_numbers=[str(i)], anchor_text=None, answer="x = 1", unreadable=False)
+            for i in range(1, 3)
+        ]
+        verdict = pairing_status(questions, entries, {}, {}, lambda *_: {
+            "status": "mismatched", "question_ids": ["Q1"], "answer_ids": ["S1"],
+        })
+        self.assertEqual(verdict, "uncertain")
+
+    def test_keeps_confirmed_answers_when_only_one_entry_conflicts(self):
+        class OneConflictingEntry(FakeClaude):
+            def __call__(self, task, schema, inputs, document=None, *, timeout):
+                result = super().__call__(task, schema, inputs, document, timeout=timeout)
+                if task == "questions":
+                    result["parts"].append({**result["parts"][0], "question_number": "2(a)"})
+                if task == "answer_scheme":
+                    result["entries"].append({
+                        **result["entries"][0], "covered_numbers": ["2(a)"], "answer": "Unrelated answer."
+                    })
+                if task == "matching":
+                    result["matches"][1].update(status="mismatched", answer_ids=[])
+                return result
+
+        with TestClient(create_app(ask=OneConflictingEntry(), ready=lambda: True)) as client:
+            response = completed(client, submit(client, include_duplicate=False).json()).json()
+        result = response["result"]
+        self.assertEqual([q["answer"] for q in result["questions"]], ["3² = 9", None, "5² = 25", None])
+        self.assertEqual([q["answer_status"] for q in result["questions"]], ["matched", "mismatched"] * 2)
+        self.assertEqual(
+            {w["paper_id"] for w in result["warnings"] if w["code"] == "partially_mismatched_scheme"},
+            {"P1", "P2"},
+        )
 
     def test_provider_failure_keeps_completed_core_analysis(self):
         with TestClient(create_app(ask=FakeClaude(fail_templates=True), ready=lambda: True)) as client:

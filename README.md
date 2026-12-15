@@ -29,7 +29,9 @@ $env:ANTHROPIC_API_KEY = Read-Host 'Anthropic API key' -MaskInput
 & ./.venv/Scripts/python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 ```
 
-Open [the local app](http://127.0.0.1:8000), choose two small question papers, attach each scheme, and click **Start analysis**. Use a Claude model available to your Anthropic project. Enter the secret in the server terminal only. The demo works without a key. Live analysis sends PDF windows and extracted evidence to the Claude API and can incur usage charges.
+Open [the local app](http://127.0.0.1:8000), choose two small question papers, and attach each scheme. If a paper and its answers share one file, select **Questions and answers are in the same PDF** for that upload. Click **Start analysis**. The results identify answer sheets that do not match or could not be verified.
+
+Use a Claude model available to your Anthropic project. Enter the secret in the server terminal only. The demo works without a key. Live analysis sends PDF windows and extracted evidence to the Claude API and can incur usage charges.
 
 Check the question and answer page references, a missing or ambiguous answer, and both grouping views. This pilot uses one worker and in-memory job state. For public use, review provider data handling, quotas, hosting limits and upload protections first.
 

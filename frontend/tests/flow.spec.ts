@@ -191,6 +191,65 @@ test('larger batches immediately prompt for each sheet and submit explicit pairs
   await expect(page.getByRole('alert')).toHaveText('Upload inspected')
 })
 
+test('combined uploads send one file and a mismatched sheet is flagged in results', async ({ page }) => {
+  await page.getByRole('button', { name: 'Upload papers' }).first().click()
+  await page.getByLabel('Choose papers').setInputFiles([pdf('combined.pdf'), pdf('paper.pdf')])
+  const combined = page.getByRole('checkbox', { name: 'Answers are in the same PDF as combined.pdf' })
+  await combined.check()
+  await expect(page.getByLabel('Scheme for combined.pdf')).toHaveCount(0)
+  await combined.uncheck()
+  await expect(page.getByLabel('Scheme for combined.pdf')).toBeAttached()
+  await combined.check()
+  await page.getByLabel('Scheme for paper.pdf').setInputFiles(pdf('wrong-key.pdf'))
+  await expect(page.getByText('2 of 12 papers added · 2 with an answer sheet')).toBeVisible()
+
+  await page.route('**/api/v1/analyses', async (route) => {
+    const request = route.request()
+    const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData()
+    expect(JSON.parse(String(form.get('manifest'))).papers).toEqual([
+      { id: 'P1', paper_field: 'paper_0', answer_scheme_field: null, answers_in_paper: true },
+      { id: 'P2', paper_field: 'paper_1', answer_scheme_field: 'scheme_1' },
+    ])
+    expect(Array.from(form.keys())).toEqual(['paper_0', 'paper_1', 'scheme_1', 'manifest'])
+    await route.fulfill({ status: 202, json: { analysis_id: 'combined', access_token: 'test-token' } })
+  })
+  await page.route('**/analyses/combined', (route) => route.fulfill({
+    json: {
+      status: 'completed',
+      result: {
+        schema_version: '1.0',
+        papers: [
+          { ...data.papers[0], id: 'P1', filename: 'combined.pdf', answers_in_paper: true,
+            answer_scheme_filename: 'combined.pdf', answer_scheme_status: 'matched' },
+          { ...data.papers[0], id: 'P2', filename: 'paper.pdf',
+            answer_scheme_filename: 'wrong-key.pdf', answer_scheme_status: 'mismatched' },
+        ],
+        questions: [
+          { ...data.questions[0], id: 'Q1', paper_id: 'P1', answer_status: 'matched', answer_source_page: 2 },
+          { ...data.questions[1], id: 'Q2', paper_id: 'P2', answer_status: 'mismatched', answer: null },
+        ],
+        logic_patterns: [],
+        warnings: [{
+          code: 'mismatched_scheme', paper_id: 'P2',
+          message: 'This answer sheet does not match the question paper. Its answers were withheld.',
+        }],
+      },
+    },
+  }))
+  await page.getByRole('button', { name: 'Start analysis' }).click()
+  const warning = page.getByRole('alert')
+  await expect(warning).toContainText('paper.pdf / wrong-key.pdf')
+  await expect(warning).toContainText('answers were withheld')
+  await page.getByRole('button', { name: 'Question bank' }).click()
+  await expect(page.getByText('Answer withheld because the answer sheet does not match this question.')).toBeVisible()
+  await page.getByText('Reveal answer', { exact: true }).click()
+  await expect(page.getByText(/Same PDF.*p\. 2/)).toBeVisible()
+  await warning.getByRole('button', { name: 'Upload corrected files' }).click()
+  await expect(page.getByRole('heading', { name: 'Upload papers' })).toBeVisible()
+})
+
 test('pair, retry after rejection and poll partial result', async ({
   page,
 }) => {

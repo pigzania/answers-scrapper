@@ -793,11 +793,13 @@ function Bank({
               <small>
                 {[
                   q.answer_kind?.replaceAll('_', ' '),
-                  p.answer_scheme_filename,
+                  p.answers_in_paper ? 'Same PDF' : p.answer_scheme_filename,
                   pageLabel(q.answer_source_pages, q.answer_source_page),
                 ].filter(Boolean).join(' · ')}
               </small>
             </details>
+          ) : q.answer_status === 'mismatched' ? (
+            <p>Answer withheld because the answer sheet does not match this question.</p>
           ) : (
             <p>Answer {q.answer_status}</p>
           )}
@@ -858,6 +860,10 @@ function App() {
   const [demoError, setDemoError] = useState(false)
   const pending = useRef(0)
   const s = summarise(data, route.subject)
+  const sheetWarnings = s.warnings.filter((w) =>
+    ['mismatched_scheme', 'partially_mismatched_scheme', 'unverified_scheme', 'conflicting_schemes'].includes(w.code ?? ''),
+  )
+  const otherWarnings = s.warnings.filter((w) => !sheetWarnings.includes(w))
   const go = (v: View) => {
     pending.current++
     setDemoError(false)
@@ -1079,7 +1085,33 @@ function App() {
                   ))}
                 </div>
               )}
-              {(s.warnings.length > 0 ||
+              {sheetWarnings.length > 0 && (
+                <div className="warning" role="alert">
+                  <strong>Review your answer sheets</strong>
+                  <ul>
+                    {sheetWarnings.map((warning, i) => {
+                      const paper = data.papers.find((p) => p.id === warning.paper_id)
+                      return (
+                        <li key={i}>
+                          {paper && (
+                            <strong>
+                              {paper.filename}
+                              {!paper.answers_in_paper && paper.answer_scheme_filename &&
+                                ' / ' + paper.answer_scheme_filename}
+                              {' · '}
+                            </strong>
+                          )}
+                          {warning.message}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  <button className="secondary" onClick={() => go('Upload')}>
+                    Upload corrected files
+                  </button>
+                </div>
+              )}
+              {(otherWarnings.length > 0 ||
                 (!s.subject && s.papers.length < data.papers.length)) && (
                 <div className="warning">
                   {!s.subject && (
@@ -1087,7 +1119,7 @@ function App() {
                       {s.papers.length} of {data.papers.length} papers analysed
                     </strong>
                   )}
-                  {s.warnings.map((w, i) => (
+                  {otherWarnings.map((w, i) => (
                     <div key={i}>{w.message}</div>
                   ))}
                 </div>

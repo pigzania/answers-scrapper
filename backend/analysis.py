@@ -27,21 +27,27 @@ INT = {"type": "integer"}
 NUMBER = {"type": ["integer", "null"]}
 BOOL = {"type": "boolean"}
 KINDS = ["worked_solution", "model_response", "answer_key", "rubric"]
+EXAM_ID = dict(paper_code=TEXT, paper_number=NUMBER, year=NUMBER)
 QUESTIONS = obj(
-    school=TEXT, year=NUMBER, education_level=TEXT,
+    school=TEXT, education_level=TEXT, **EXAM_ID,
     parts=array(obj(
         section=TEXT, question_number=TEXT, stem=TEXT, question=TEXT, marks=NUMBER,
         source_pages=array(INT), stem_source_pages=array(INT), evidence_incomplete=BOOL,
     )),
 )
-ANSWERS = obj(entries=array(obj(
+ANSWERS = obj(school=TEXT, **EXAM_ID, entries=array(obj(
     section=TEXT, covered_numbers=array(STR), anchor_text=TEXT, answer=TEXT,
     answer_kind={"type": "string", "enum": KINDS}, source_pages=array(INT), unreadable=BOOL,
 )))
 MATCHES = obj(matches=array(obj(
     question_id=STR, answer_ids=array(STR),
-    status={"type": "string", "enum": ["matched", "uncertain", "missing", "unreadable"]},
+    status={"type": "string", "enum": ["matched", "mismatched", "uncertain", "missing", "unreadable"]},
 )))
+PAIRING = obj(
+    status={"type": "string", "enum": ["compatible", "mismatched", "uncertain"]},
+    question_ids=array(STR),
+    answer_ids=array(STR),
+)
 METHODS = obj(
     labels=array(obj(question_id=STR, subject=TEXT, topic=TEXT)),
     methods=array(obj(name=STR, description=STR, steps=array(STR), question_ids=array(STR))),
@@ -60,6 +66,7 @@ class Pair:
     id: str
     paper: Pdf
     scheme: Pdf | None
+    answers_in_paper: bool = False
 
 
 class NoReadablePapers(RuntimeError):
@@ -104,12 +111,15 @@ def source_pages(entry, window_start, first, last, window_end):
     return sorted(set(pages)) if first <= min(pages) <= last else []
 
 
-def extract(pdf, is_scheme, ask, on_failure):
+def extract(pdf, is_scheme, ask, on_failure, *, combined=False):
     task, schema, field = ("answer_scheme", ANSWERS, "entries") if is_scheme else ("questions", QUESTIONS, "parts")
     records, metadata = [], []
     for document, start, first, last, end in page_windows(pdf):
         try:
-            response = ask(task, schema, {"first_page": start, "owned_pages": [first, last]}, document)
+            response = ask(task, schema, {
+                "first_page": start, "owned_pages": [first, last],
+                "document_mode": "combined" if combined else ("answer_sheet" if is_scheme else "question_paper"),
+            }, document)
         except ClaudeError as exc:
             if exc.status in {401, 403, 404}:
                 raise
@@ -130,6 +140,53 @@ def extract(pdf, is_scheme, ask, on_failure):
 def agreed_metadata(rows, key):
     values = [row.get(key) for row in rows if row.get(key) is not None]
     return values[0] if values and all(value == values[0] for value in values) else None
+
+
+def exam_metadata(rows):
+    return {key: agreed_metadata(rows, key) for key in (*EXAM_ID, "school")}
+
+
+def pairing_status(questions, entries, paper_exam, scheme_exam, ask):
+    # Only compare printed identifiers, never filenames or missing metadata.
+    for key in EXAM_ID:
+        left, right = paper_exam.get(key), scheme_exam.get(key)
+        if left is None or right is None:
+            continue
+        if key == "paper_code":
+            if normalized(left) and normalized(right) and normalized(left) != normalized(right):
+                return "mismatched"
+        elif type(left) is int and type(right) is int and left != right:
+            return "mismatched"
+
+    def sample(items):
+        if len(items) <= 10:
+            return items
+        return [items[i * (len(items) - 1) // 9] for i in range(10)]
+
+    prompts = sample([{
+        "id": q["id"], "section": q["section"], "number": q["question_number"],
+        "question": q["question"][:1000], "stem": (q["stem"] or "")[:1000],
+    } for q in questions if q["question_status"] == "readable" and not q["evidence_incomplete"]])
+    answers = sample([{
+        "id": f"S{i}", "section": entry["section"], "numbers": entry["covered_numbers"],
+        "anchor_text": (entry["anchor_text"] or "")[:1000],
+        "answer_excerpt": entry["answer"][:1000],
+    } for i, entry in enumerate(entries, 1) if not entry["unreadable"] and text(entry["answer"])])
+    if not prompts or not answers:
+        return "uncertain"
+    decision = ask("pairing", PAIRING, {
+        "paper_identifiers": paper_exam, "scheme_identifiers": scheme_exam,
+        "questions": prompts, "answers": answers,
+    })
+    question_ids, answer_ids = set(decision["question_ids"]), set(decision["answer_ids"])
+    # A single conflicting entry in a multi-part paper belongs in the per-question review.
+    required = min(2, len(prompts)) if decision["status"] == "mismatched" else 1
+    if (decision["status"] in {"compatible", "mismatched"}
+            and len(question_ids) >= required and len(answer_ids) >= required
+            and question_ids <= {q["id"] for q in prompts}
+            and answer_ids <= {a["id"] for a in answers}):
+        return decision["status"]
+    return "uncertain"
 
 
 def deduplicate(pairs):
@@ -222,7 +279,7 @@ def match_answers(questions, answers, ask):
             question = by_id[qid]
             status, ids = decision["status"], decision["answer_ids"]
             if status != "matched":
-                if not ids and status in {"uncertain", "missing", "unreadable"}:
+                if not ids and status in {"mismatched", "uncertain", "missing", "unreadable"}:
                     question["answer_status"] = status
                 continue
             if not ids or len(set(ids)) != len(ids) or not set(ids) <= eligible[qid]:
@@ -296,6 +353,8 @@ def analyse(pairs, stage, ask=ask_claude):
             id=pair.id, filename=pair.paper.filename, answer_scheme_filename=pair.scheme.filename if pair.scheme else None,
             status="failed", duplicate_of=duplicates.get(pair.id), school=None,
             education_level=None, year=None, subject=None,
+            answer_scheme_status="unverified" if pair.scheme else "missing",
+            answers_in_paper=pair.answers_in_paper,
         )
         papers.append(paper)
         if pair.id not in canonical:
@@ -304,7 +363,7 @@ def analyse(pairs, stage, ask=ask_claude):
             continue
         parts, metadata = extract(pair.paper, False, ask, lambda a, b: warn(
             "unreadable_page", f"Question pages {a}–{b} could not be extracted.", pair.id,
-        ))
+        ), combined=pair.answers_in_paper)
         if not parts:
             warn("unreadable_paper", "No question parts were extracted from this paper.", pair.id)
             continue
@@ -321,16 +380,46 @@ def analyse(pairs, stage, ask=ask_claude):
         elif not pair.scheme:
             warn("missing_scheme", "This paper has no uploaded answer scheme.", pair.id)
         else:
-            entries, _ = extract(pair.scheme, True, ask, lambda a, b: warn(
+            entries, scheme_metadata = extract(pair.scheme, True, ask, lambda a, b: warn(
                 "unreadable_scheme", f"Answer scheme pages {a}–{b} could not be extracted.", pair.id,
-            ))
-            schemes[pair.id] = entries
+            ), combined=pair.answers_in_paper)
+            schemes[pair.id] = (entries, exam_metadata(metadata), exam_metadata(scheme_metadata))
     if not any(q["question_status"] == "readable" for q in questions):
         raise NoReadablePapers("No readable questions were extracted. Check the PDFs and Claude configuration.")
 
     stage("matching")
-    for paper_id, entries in schemes.items():
-        if match_answers([q for q in questions if q["paper_id"] == paper_id], entries, ask):
+    for paper in papers:
+        paper_id = paper["id"]
+        if paper_id not in schemes:
+            continue
+        entries, paper_exam, scheme_exam = schemes[paper_id]
+        records = [q for q in questions if q["paper_id"] == paper_id]
+        readable = [q for q in records if q["question_status"] == "readable"]
+        try:
+            verdict = pairing_status(records, entries, paper_exam, scheme_exam, ask)
+        except ClaudeError:
+            verdict = "uncertain"
+        failures = 0 if verdict == "mismatched" else match_answers(records, entries, ask)
+        mismatches = [q for q in readable if q["answer_status"] == "mismatched"]
+        if verdict == "mismatched" or (readable and len(mismatches) == len(readable)):
+            paper["answer_scheme_status"] = "mismatched"
+            for q in readable:
+                q.update(answer_status="mismatched", answer=None, answer_kind=None,
+                         answer_source_page=None, answer_source_pages=[])
+            warn("mismatched_scheme", "This answer sheet does not match the question paper. Its answers were withheld.", paper_id)
+        elif mismatches:
+            warn("partially_mismatched_scheme", "Some entries in this answer sheet conflict with the questions. Those answers were withheld.", paper_id)
+        elif any(q["answer_status"] == "matched" for q in readable):
+            paper["answer_scheme_status"] = "matched"
+        else:
+            warn(
+                "unverified_scheme",
+                "No matching answer entries could be verified in this PDF. Check that it contains the correct answer sheet."
+                if paper["answers_in_paper"] else
+                "No answers could be verified from this sheet. Check that it belongs to this paper and is readable.",
+                paper_id,
+            )
+        if failures:
             warn("matching_unavailable", "Some answers could not be matched.", paper_id)
 
     stage("classifying")

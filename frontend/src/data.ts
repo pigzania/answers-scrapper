@@ -8,6 +8,8 @@ type Paper = {
   year: number | null
   subject: string | null
   answer_scheme_filename: string | null
+  answer_scheme_status?: 'matched' | 'mismatched' | 'unverified' | 'missing'
+  answers_in_paper?: boolean
   duplicate_of: string | null
 }
 export type Question = {
@@ -57,6 +59,7 @@ export type Result = {
   logic_patterns: Pattern[]
   template_groups?: TemplateGroup[]
   warnings: {
+    code?: string
     message: string
     paper_id?: string | null
     question_id?: string | null
@@ -165,7 +168,7 @@ export function summarise(data: Result, subject = '') {
   }
 }
 export type Summary = ReturnType<typeof summarise>
-export type Row = { paper: File; scheme?: File }
+export type Row = { paper: File; scheme?: File; answersInPaper?: boolean }
 export const MAX_PAPERS = 12
 export const FILE_MIB = 10
 export const BATCH_MIB = 80
@@ -200,12 +203,17 @@ export async function analyse(
   signal: AbortSignal,
 ): Promise<Result> {
   const form = new FormData()
-  const papers = rows.map(({ paper, scheme }, i) => {
+  const papers = rows.map(({ paper, scheme, answersInPaper }, i) => {
     const paper_field = 'paper_' + i,
-      answer_scheme_field = scheme ? 'scheme_' + i : null
+      answer_scheme_field = scheme && !answersInPaper ? 'scheme_' + i : null
     form.append(paper_field, paper)
     if (scheme && answer_scheme_field) form.append(answer_scheme_field, scheme)
-    return { id: 'P' + (i + 1), paper_field, answer_scheme_field }
+    return {
+      id: 'P' + (i + 1),
+      paper_field,
+      answer_scheme_field,
+      ...(answersInPaper ? { answers_in_paper: true } : {}),
+    }
   })
   form.append('manifest', JSON.stringify({ papers }))
   const unavailable =

@@ -29,7 +29,7 @@ export function Upload({
   const pickerRefs = useRef(new Map<number, HTMLInputElement>())
   const addPapers = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
-  const paired = rows.filter((row) => row.scheme).length
+  const paired = rows.filter((row) => row.scheme || row.answersInPaper).length
   const files = rows.flatMap((r) =>
     r.scheme ? [r.paper, r.scheme] : [r.paper],
   )
@@ -62,7 +62,7 @@ export function Upload({
         const updated = rows.map((row) =>
           row.key === key ? { ...row, scheme: batch[0] } : row,
         )
-        focusScheme.current = updated.find((row) => !row.scheme)?.key ?? key
+        focusScheme.current = updated.find((row) => !row.scheme && !row.answersInPaper)?.key ?? key
         setRows(updated)
       }
     } catch (e) {
@@ -142,8 +142,8 @@ export function Upload({
     <section className="upload wrap">
       <h1>Upload papers</h1>
       <p>
-        Add one or more question papers. Each paper will ask for its own answer
-        sheet.
+        Add question papers, then attach a separate answer sheet or indicate
+        that the same PDF contains the answers.
       </p>
       <fieldset disabled={!!stage || checking}>
         <label
@@ -185,20 +185,41 @@ export function Upload({
                 Answer sheet {file(row.scheme, row.key, true)}
               </div>
             ) : (
-              <label
-                className="attach"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  select(e.dataTransfer.files, row.key)
-                }}
-              >
-                <Paperclip size={16} />
-                <span>
-                  Add the answer sheet for <strong>{row.paper.name}</strong>
-                </span>
-                {input(row)}
-              </label>
+              <>
+                <label className="combined-upload">
+                  <input
+                    type="checkbox"
+                    aria-label={'Answers are in the same PDF as ' + row.paper.name}
+                    checked={!!row.answersInPaper}
+                    onChange={(e) => {
+                      const answersInPaper = e.currentTarget.checked
+                      setError('')
+                      setRows((previous) =>
+                        previous.map((item) =>
+                          item.key === row.key ? { ...item, answersInPaper } : item,
+                        ),
+                      )
+                    }}
+                  />
+                  Questions and answers are in the same PDF
+                </label>
+                {!row.answersInPaper && (
+                  <label
+                    className="attach"
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      select(e.dataTransfer.files, row.key)
+                    }}
+                  >
+                    <Paperclip size={16} />
+                    <span>
+                      Add the answer sheet for <strong>{row.paper.name}</strong>
+                    </span>
+                    {input(row)}
+                  </label>
+                )}
+              </>
             )}
           </article>
         ))}

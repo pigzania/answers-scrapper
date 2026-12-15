@@ -58,6 +58,7 @@ class InputPair(BaseModel):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     paper_field: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     answer_scheme_field: str | None = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    answers_in_paper: bool = Field(default=False, strict=True)
 
 
 class Manifest(BaseModel):
@@ -95,6 +96,12 @@ async def read_pairs(request):
             if len(manifests) != 1 or not isinstance(manifests[0], str):
                 raise Rejected(400, "invalid_manifest", "A single JSON upload manifest is required.")
             manifest = Manifest.model_validate_json(manifests[0])
+            for row in manifest.papers:
+                if row.answers_in_paper and row.answer_scheme_field is not None:
+                    raise Rejected(
+                        422, "invalid_pairing",
+                        "Choose either answers in the question PDF or a separate answer sheet.", row.id,
+                    )
             ids = [row.id for row in manifest.papers]
             names = [
                 name for row in manifest.papers for name in (row.paper_field, row.answer_scheme_field)
@@ -126,7 +133,7 @@ async def read_pairs(request):
             for row in manifest.papers:
                 paper = await read_pdf(row.paper_field, row.id)
                 scheme = await read_pdf(row.answer_scheme_field, row.id) if row.answer_scheme_field else None
-                pairs.append(Pair(row.id, paper, scheme))
+                pairs.append(Pair(row.id, paper, paper if row.answers_in_paper else scheme, row.answers_in_paper))
             return pairs
     except HTTPException:
         raise Rejected(400, "invalid_upload", "The PDF upload could not be parsed.") from None
