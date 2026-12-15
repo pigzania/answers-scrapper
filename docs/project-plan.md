@@ -25,7 +25,7 @@ Both developers record accept or amend for A–E on the issue. Record any amendm
 | Owner | Boundary | First release |
 |---|---|---|
 | Zach | `frontend/` | React, Vite, TypeScript, lightweight CSS, KaTeX with trust disabled, accessible bars with numeric tables. One analysis client with separate fixture and HTTP sources. |
-| B | `backend/` | Python FastAPI, Pydantic validation, PDF text/layout extraction, Gemini for structured reasoning and selected visual pages. Deterministic reconciliation and aggregation after model output. |
+| B | `backend/` | Python FastAPI, Pydantic validation, PDF text/layout extraction, Claude for structured reasoning and selected visual pages. Deterministic reconciliation and aggregation after model output. |
 | Both | `contracts/`, deployment | Serve the built UI and API under one HTTPS origin on one long-running instance. Start with a bounded in-process queue and private temporary storage. No account system or database. |
 
 1. **Upload.** Accept mixed subjects and levels in one batch without a mandatory selector. Infer labels from the paper, scheme and question context. Add, replace or remove explicitly paired rows. Show per-file validation and totals. Allow a missing scheme with a warning. Distinguish upload progress from processing stages. Preserve selected rows on recoverable errors. Never silently substitute examples on failure. Label every fixture view “Demo data · synthetic examples” and keep uploads out of demo mode.
@@ -126,7 +126,7 @@ No subject or level input is required. Unknown labels produce warnings in result
 
 Status is `queued`, `processing`, `completed` or `failed`. Stage is `extracting`, `matching`, `classifying` or `aggregating` during processing and null otherwise. Completed jobs have the v1 result, including warnings for partial success. If all papers fail or time expires, return failed with the inner error object and null result. All other errors/results in job objects are null. Retry polling on transient failures without resubmitting. After a lost upload response require an explicit retry to avoid duplicate AI costs.
 
-Use an unpredictable per-job token held in browser memory only. No tokens in URLs, shared caches or logs. Set no-store on private responses. Delete source files after processing or failure and clean abandoned jobs. Warn that refresh loses access and instance restarts lose jobs. Verify host request limits, concurrency, model quotas, provider retention and student consent before public use. Keep Gemini keys server-side. Use synthetic data until privacy and cost decisions are settled.
+Use an unpredictable per-job token held in browser memory only. No tokens in URLs, shared caches or logs. Set no-store on private responses. Delete source files after processing or failure and clean abandoned jobs. Warn that refresh loses access and instance restarts lose jobs. Verify host request limits, concurrency, model quotas, provider retention and student consent before public use. Configure the Claude model and Anthropic API key on the server. The upload manifest contains only paper and scheme pairing information. Use synthetic data until privacy and cost decisions are settled.
 
 ### Questions for B
 

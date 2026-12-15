@@ -33,11 +33,10 @@ Ryze Hacks 2026 aims to help students decide what to practise by finding equival
 
 Students upload their own PDF papers and answer schemes. No scraping. AI extracts questions, parts and answers, identifies subjects and topics, groups reusable reasoning, and flags uncertain classifications, unreadable content and missing answers. Show observed frequencies, a searchable question and answer bank, methods and practice. Keep analyses private, treat uploads as untrusted and never commit secrets or student files. Exchange JSON. Technical details remain proposals in the [project plan](docs/project-plan.md).
 
-### Model training and evaluation
+### Claude and evaluation
 
 - Use Singapore H2 Mathematics for the pilot. Evaluate on a second subject with a different answer format, such as history essays, before making cross-subject accuracy claims.
-- Start with a general-purpose model that compares question parts using their uploaded mark schemes. Students upload papers and answer schemes to build a question bank for their collection.
-- Use observed errors to guide fine-tuning of a shared matcher on human-reviewed pairs from multiple subjects. Add a subject-specific model only if it materially improves results on held-out papers.
+- Use Claude through the backend for extraction, matching and classification. Keep prompts versioned and evaluate the results against source pages and answer schemes. The first release uses the hosted model as-is.
 
 ### Current development phase and references
 
@@ -123,24 +122,22 @@ Response to Developer B's 14:23 handoff at `d140690` on `docs/revision-plan`. Re
 
 ### Developer B · 2026-12-15 14:23 UTC+08:00
 
-**Status.** Proposed upload classification and model selection for joint review. Inspected frontend commit `1ecacaa`. The upload screen pairs PDFs and submits a manifest containing `papers`. It has no model selector.
+**Status.** Proposed upload classification for joint review. Frontend commit `1ecacaa` pairs PDFs and submits a manifest containing `papers`.
 
 #### Upload classification
 
-1. Extract each question part and match it to the paired answer scheme. Preserve the shared stem, equations, diagrams and question and answer source pages. Send the relevant page image to the selected model when text extraction omits essential content. Keep readable questions visible and withhold matches when the evidence is insufficient.
+1. Extract each question part and match it to the paired answer scheme. Preserve the shared stem, equations, diagrams and question and answer source pages. Send the relevant page image to Claude when text extraction omits essential content. Keep readable questions visible and withhold matches when the evidence is insufficient.
 2. Infer subject and topic from the uploaded material. Within each topic, offer two independent views:
    - **Same template.** Wording and task remain equivalent after substituting values or parameters. Two versions of the same point-to-plane distance prompt can share a template. A changed parameter that changes the required reasoning puts the variant outside that template.
    - **Same solving method.** Differently phrased questions share the essential solution steps supported by the answer scheme. A point-to-plane distance question and a pyramid-height question can share the method if both require the same distance calculation.
 3. Keep `logic_patterns` and `logic_ids` for solving methods. Propose an optional `template_groups` array with stable within-result group IDs and linked question IDs. The frontend renders both views from backend-confirmed links. A question can appear in both views and keeps its own answer, marks and source. Count distinct question occurrences and distinct papers separately, excluding duplicate uploads from both.
 
-#### Model selector
+#### Claude integration
 
-- Zach adds an **Analysis model** selector to the upload screen beside **Start analysis**. B exposes a proposed `GET /api/v1/models` response with opaque model IDs, display names and a default model ID. Show only models enabled for the deployment and able to process the required page evidence. Keep **Explore demo** independent of model availability.
-- Add optional `model_id` to the analysis manifest. Omitted uses the server default. Validate explicit selections against the server allowlist and return a clear error for an unavailable choice. Use the resolved model for the entire job and report the model used in the result metadata. Keep the selection and uploaded file list available on retry.
-- Use server-configured provider credentials for the hackathon demo. If bring-your-own-key support is approved, ask for a key only for the chosen provider in a separate masked field. Send it over HTTPS for the current job and keep it out of manifests, browser storage, result payloads and logs.
-- Verify that an older manifest still uses the default and a valid selection reaches the correct provider adapter. Test invalid and unavailable selections, missing evidence, both classification views, duplicate counts and demo isolation.
+- Use a Claude model configured on the server and keep the Anthropic API key in server-side configuration. Accept the existing papers-only upload manifest. Students upload their paired PDFs and click **Start analysis**.
+- Keep **Explore demo** independent of Claude availability. Verify missing evidence, both classification views, duplicate counts, and a recoverable error when Claude is unavailable.
 
-**Next.** Zach and B review the optional result fields and model catalog contract before implementation. The broader numbered backend review and A–E decisions remain pending.
+**Next.** Zach and B review the optional result fields before implementation. The broader numbered backend review and A–E decisions remain pending.
 
 ## Next assigned tasks
 
