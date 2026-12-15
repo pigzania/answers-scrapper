@@ -1,9 +1,9 @@
-"""Optional Gemini extraction and matching. Import from the worker after integration review."""
+"""Gemini extraction and matching for the analysis worker and offline evaluation."""
 
 import hashlib
 import json
 import os
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from io import BytesIO
 from pathlib import Path
 from time import monotonic, sleep
@@ -29,6 +29,7 @@ SCHEMAS = {
     "combined": obj(questions=QUESTIONS, answer_scheme=ANSWERS),
 }
 FIELDS = {"questions": "parts", "answer_scheme": "entries"}
+GEMINI_TASKS = frozenset((*FIELDS, "pairing", "matching"))
 TRANSIENT = {408, 429, 500, 502, 503, 504}
 VISUAL_OPERATORS = {
     b"Do", b"INLINE IMAGE", b"sh", b"m", b"l", b"c", b"v", b"y", b"re",
@@ -45,6 +46,10 @@ class GeminiExtractionTimeout(TimeoutError):
 
 class GeminiConfigurationError(RuntimeError):
     """The server key or model is unavailable to this project."""
+
+
+def configured():
+    return bool(os.getenv("GEMINI_API_KEY", "").strip())
 
 
 def _check_pdf(pdf: Pdf) -> None:
@@ -108,10 +113,15 @@ class _ExtractionSession:
         self.deadline = self.started + budget_seconds
         self.prefer_local_text = prefer_local_text
         self.requests = []
-        # Combined PDFs use both roles. Keep each window's result only for this pair.
+        # Both roles share the same window result within this job.
         self.combined_windows = {}
 
     def ask(self, task, _schema, inputs, document=None):
+        if task not in GEMINI_TASKS:
+            raise ValueError("Gemini handles document evidence and matching tasks only.")
+        if document is not None:
+            end = inputs["first_page"] + len(PdfReader(BytesIO(document)).pages) - 1
+            inputs = {**inputs, "window_end": end}
         if inputs.get("document_mode") == "combined" and task in FIELDS:
             key = (inputs["first_page"], hashlib.sha256(document).digest())
             if key not in self.combined_windows:
@@ -238,6 +248,23 @@ class _ExtractionSession:
         )
 
 
+@contextmanager
+def gemini_session(*, client=None, model=None, budget_seconds=120, prefer_local_text=False):
+    """Scope provider state, document reuse, and usage counters to one job."""
+    if budget_seconds <= 0:
+        raise ValueError("Use a positive Gemini extraction time budget.")
+    model = model or os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+    if client is None:
+        key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not key:
+            raise GeminiConfigurationError("Set GEMINI_API_KEY on the server.")
+        connection = genai.Client(api_key=key, vertexai=False)
+    else:
+        connection = nullcontext(client)
+    with connection as active_client:
+        yield _ExtractionSession(active_client, model, budget_seconds, prefer_local_text)
+
+
 def extract_pair(
     pair: Pair, *, client=None, model: str | None = None, budget_seconds: float = 120,
     prefer_local_text: bool = False, usd_per_million: tuple[float, float] | None = None,
@@ -253,18 +280,9 @@ def extract_pair(
     _check_pdf(pair.paper)
     if scheme is not None and scheme is not pair.paper:
         _check_pdf(scheme)
-    if budget_seconds <= 0:
-        raise ValueError("Use a positive Gemini extraction time budget.")
-    model = model or os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
-    if client is None:
-        key = os.getenv("GEMINI_API_KEY", "").strip()
-        if not key:
-            raise GeminiConfigurationError("Set GEMINI_API_KEY on the server.")
-        connection = genai.Client(api_key=key, vertexai=False)
-    else:
-        connection = nullcontext(client)
-    with connection as active_client:
-        session = _ExtractionSession(active_client, model, budget_seconds, prefer_local_text)
+    with gemini_session(
+        client=client, model=model, budget_seconds=budget_seconds, prefer_local_text=prefer_local_text,
+    ) as session:
         result = _extract_pair(pair, scheme, session)
         result["usage"] = session.usage(usd_per_million)
         return result
@@ -277,13 +295,9 @@ def _extract_pair(pair, scheme, session):
         warnings.append(dict(code=code, message=message, paper_id=pair.id, question_id=question_id))
 
     def read(pdf, is_scheme):
-        def ask(task, schema, inputs, document):
-            end = min(pdf.pages, inputs["owned_pages"][1] + 1)
-            return session.ask(task, schema, {**inputs, "window_end": end}, document)
-
         label = "Answer sheet" if is_scheme else "Question paper"
         return extract(
-            pdf, is_scheme, ask,
+            pdf, is_scheme, session.ask,
             lambda start, end: warn("extraction_unavailable", f"{label} pages {start}–{end} could not be extracted."),
             combined=pair.answers_in_paper,
         )

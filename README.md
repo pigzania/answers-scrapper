@@ -13,9 +13,11 @@ Two questions about different historical events might both ask students to asses
 
 ## Project status
 
-The integrated branch has a local React and FastAPI app with a Claude-powered analysis pipeline. The frontend and backend integration tests use synthetic responses. Verify extraction and matching with two permitted paper-and-scheme pairs before making accuracy claims.
+The local React and FastAPI app uses Gemini to extract and match question and answer evidence. Claude identifies subjects, topics, solving methods and shared templates from that evidence. The integration tests use synthetic responses. Verify extraction and matching with two permitted paper-and-scheme pairs before making accuracy claims.
 
-## Run the Claude pilot locally
+<a id="run-the-claude-pilot-locally"></a>
+
+## Run the Gemini and Claude pilot locally
 
 From the repository root in PowerShell, with Python 3.12 and Node installed:
 
@@ -24,14 +26,15 @@ python -m venv .venv
 & ./.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run build
-$env:CLAUDE_MODEL = 'claude-sonnet-5-5'
+$env:GEMINI_API_KEY = Read-Host 'Gemini API key' -MaskInput
+$env:CLAUDE_MODEL = Read-Host 'Claude model ID available to your Anthropic project'
 $env:ANTHROPIC_API_KEY = Read-Host 'Anthropic API key' -MaskInput
 & ./.venv/Scripts/python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 ```
 
 Open [the local app](http://127.0.0.1:8000), choose two small question papers, and attach each scheme. If a paper and its answers share one file, select **Questions and answers are in the same PDF** for that upload. Click **Start analysis**. The results identify answer sheets that do not match or could not be verified.
 
-Use a Claude model available to your Anthropic project. Enter the secret in the server terminal only. The demo works without a key. Live analysis sends PDF windows and extracted evidence to the Claude API and can incur usage charges.
+Set both keys in the server terminal. Gemini uses `gemini-3.1-flash-lite` by default. Set `GEMINI_MODEL` on the server to override it. The demo works without keys. Live analysis sends relevant PDF pages to Gemini and extracted evidence to Claude. Both providers can incur usage charges.
 
 Check the question and answer page references, a missing or ambiguous answer, and both grouping views. This pilot uses one worker and in-memory job state. For public use, review provider data handling, quotas, hosting limits and upload protections first.
 

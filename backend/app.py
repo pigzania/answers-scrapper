@@ -25,6 +25,13 @@ from starlette.exceptions import HTTPException
 
 from .analysis import NoReadablePapers, Pair, Pdf, analyse
 from .claude import ClaudeError, ask_claude, configured
+from .gemini_extraction import (
+    GEMINI_TASKS,
+    GeminiConfigurationError,
+    GeminiExtractionTimeout,
+    configured as gemini_configured,
+    gemini_session,
+)
 
 LOG = logging.getLogger(__name__)
 MAX_PAPERS = 12
@@ -153,7 +160,8 @@ class Job:
     expires: float | None = None
 
 
-def create_app(ask=ask_claude, ready=configured):
+def create_app(ask=ask_claude, ready=configured, *,
+               extraction_session=gemini_session, extraction_ready=gemini_configured):
     jobs = {}
     lock = Lock()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analysis")
@@ -218,17 +226,26 @@ def create_app(ask=ask_claude, ready=configured):
                 job.status = "processing"
                 job.stage = stage
 
-        def bounded(task, schema, inputs, document=None):
-            return ask(task, schema, inputs, document, timeout=min(90, check()))
-
         try:
-            result = analyse(pairs, progress, ask=bounded)
+            with extraction_session(budget_seconds=check()) as gemini:
+                def route(task, schema, inputs, document=None):
+                    remaining = check()
+                    if task in GEMINI_TASKS:
+                        return gemini.ask(task, schema, inputs, document)
+                    if document is not None:
+                        raise ValueError("Claude classification expects extracted evidence.")
+                    return ask(task, schema, inputs, timeout=min(90, remaining))
+
+                result = analyse(pairs, progress, ask=route)
             with lock:
                 check()
                 finish(job, result=result)
-        except Deadline:
+        except (Deadline, GeminiExtractionTimeout):
             with lock:
                 finish(job, failure=error("analysis_timeout", "Analysis timed out. Try fewer pages.", retryable=True))
+        except GeminiConfigurationError:
+            with lock:
+                finish(job, failure=error("gemini_credentials", "Check the Gemini API key and model on the server."))
         except ClaudeError as failure:
             with lock:
                 configuration_error = failure.status in {401, 403, 404}
@@ -249,17 +266,21 @@ def create_app(ask=ask_claude, ready=configured):
             with lock:
                 pending -= 1
 
+    def check_provider_configuration():
+        if not extraction_ready():
+            raise Rejected(503, "gemini_not_configured", "Configure Gemini on the server to enable PDF extraction.")
+        if not ready():
+            raise Rejected(503, "claude_not_configured", "Configure Claude on the server to enable classification.")
+
     @app.get("/api/v1/health")
     def health():
-        if not ready():
-            raise Rejected(503, "claude_not_configured", "Configure Claude on the server to enable live analysis.")
+        check_provider_configuration()
         return {"status": "ok"}
 
     @app.post("/api/v1/analyses", status_code=202)
     async def start(request: Request):
         nonlocal pending
-        if not ready():
-            raise Rejected(503, "claude_not_configured", "Configure Claude on the server to enable live analysis.")
+        check_provider_configuration()
         with lock:
             if pending >= MAX_PENDING:
                 raise Rejected(429, "queue_full", "The analysis queue is full. Try again shortly.", retryable=True)

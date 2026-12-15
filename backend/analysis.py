@@ -385,7 +385,7 @@ def analyse(pairs, stage, ask=ask_claude):
             ), combined=pair.answers_in_paper)
             schemes[pair.id] = (entries, exam_metadata(metadata), exam_metadata(scheme_metadata))
     if not any(q["question_status"] == "readable" for q in questions):
-        raise NoReadablePapers("No readable questions were extracted. Check the PDFs and Claude configuration.")
+        raise NoReadablePapers("No readable questions were extracted from the uploaded PDFs.")
 
     stage("matching")
     for paper in papers:

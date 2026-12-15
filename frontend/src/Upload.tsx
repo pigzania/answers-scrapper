@@ -255,8 +255,9 @@ export function Upload({
       ) : (
         <>
           <p className="note">
-            Starting analysis sends your PDFs to the server and relevant pages
-            to Claude. The demo uses separate synthetic examples.
+            Starting analysis sends PDF pages to Gemini for extraction and
+            extracted question and answer evidence to Claude for classification.
+            The demo uses separate synthetic examples.
           </p>
           <div className="actions">
             <button

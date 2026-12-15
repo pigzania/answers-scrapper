@@ -1,13 +1,15 @@
 import json
 import time
 import unittest
+from contextlib import contextmanager
 from io import BytesIO
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
 
 from backend.analysis import Pdf, page_windows, pairing_status
-from backend.app import create_app
+from backend.app import create_app as make_app
 from backend.claude import ClaudeError
 
 
@@ -88,6 +90,23 @@ class FakeClaude:
                 raise ClaudeError("Rate limited")
             return {"groups": [{"question_ids": ids, "template": "Find the area of a square with side length [length]."}]}
         raise AssertionError(f"Unexpected task {task}")
+
+
+def create_app(ask=None, ready=lambda: True):
+    """Use the existing pipeline fixture for both task handlers."""
+    fixture = FakeClaude() if ask is None else ask
+
+    @contextmanager
+    def extraction_session(*, budget_seconds):
+        def ask_for_evidence(task, schema, inputs, document):
+            return fixture(task, schema, inputs, document, timeout=min(90, budget_seconds))
+
+        yield SimpleNamespace(ask=ask_for_evidence)
+
+    return make_app(
+        ask=fixture, ready=ready, extraction_session=extraction_session,
+        extraction_ready=lambda: True,
+    )
 
 
 def submit(client, include_duplicate=True):
