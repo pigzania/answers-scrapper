@@ -182,6 +182,10 @@ Zach authorised the classification worker update. Gemini extracts and matches on
 
 The server defaults to `claude-haiku-5-5` and continues to honour an explicit `CLAUDE_MODEL`. The output cap remains configurable. All 41 backend tests passed, including a mocked 188-question run across 12 batches, a cross-batch canonical match and a full upload test that returned partial results without re-extracting PDFs. The production frontend build and 28 browser tests passed. Live provider cost, accuracy and latency still require a permitted pilot with server credentials. Changes are local on `feat/gemini-extraction` for review.
 
+### Zach's agent — dropdown picker text
+
+The native Windows dropdown displayed tiny option text despite the authored font size. The frontend now uses CSS customizable select pickers where supported, keeping native select semantics and a fallback for older browsers. The production build and all 28 Chrome checks passed, including opening both desktop and mobile menus, checking rendered option dimensions, closing with Escape and choosing a long filename. This change is local on `feat/gemini-extraction`.
+
 ## Backend Handoff
 
 ### Developer B · 2026-12-15 14:23 UTC+08:00

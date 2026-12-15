@@ -386,6 +386,43 @@ select option {
   color: #152446;
   background: #fff;
 }
+/* Render both parts in the browser so Windows picker scaling cannot shrink the menu text. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+  select::picker(select) {
+    min-inline-size: anchor-size(width);
+    max-inline-size: calc(100vw - 24px);
+    max-block-size: min(22rem, 55dvh);
+    overflow: auto;
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid #ccd5e6;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 8px 22px #15244626;
+    font: 16px/1.45 system-ui, sans-serif;
+  }
+  select option {
+    min-block-size: 44px;
+    padding: 10px 12px;
+    line-height: 1.45;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-radius: 6px;
+  }
+  select option:checked {
+    background: #eaf0ff;
+    color: #243eac;
+  }
+  select option:hover,
+  select option:focus-visible {
+    background: #dce7ff;
+    color: #152446;
+  }
+}
 .cards {
   grid-template-columns: repeat(3, 1fr);
 }
