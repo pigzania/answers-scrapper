@@ -218,6 +218,18 @@ The native Windows dropdown displayed tiny option text despite the authored font
 - Match only candidates drawn from that paper's paired scheme. The [pairing prompt](backend/prompts/pairing.md) checks whether the sheet belongs to the assessment before matching entries. Withhold a mismatched sheet and flag the affected files in the results. Distinguish ambiguous evidence from a confirmed mismatch. Claude returns entry IDs and a match status; the server copies answer text and pages from validated source entries. Method frequencies and coverage are derived from confirmed question IDs.
 - The [local pilot instructions](README.md#run-the-claude-pilot-locally) show where to configure the Anthropic key on the server. Integration tests use synthetic PDFs with mocked Claude responses. Live model quality, provider handling, and public deployment still need review.
 
+### Developer B · 2026-12-15 (Singapore time) · Embedding-based matching
+
+Start with the Same Template stage, which currently skips topics above 32 questions or 64 KiB of evidence. Replace whole-topic comparisons with embedding retrieval and bounded Claude verification. Evaluate that change before applying the approach to solving-method groups.
+
+1. Reuse the structured question-part records produced by Gemini extraction and answer matching. Keep the question text, shared stem, worked answer or marking rubric, year, question number, paper ID, and source page references as separate fields. Keep the original evidence for review and display.
+2. Embed the question with its shared stem and embed the worked answer or rubric separately. Skip the answer vector for a missing or unverified scheme or a bare final value. If the evidence supports it, use a short concept-and-method summary instead. Keep the two vector indexes private to the analysis job.
+3. Start with in-memory cosine search. Retrieve up to five candidates per index across distinct papers, combine the two ranked lists, and deduplicate candidate pairs. Evaluate a starting cutoff of 0.80 against reviewed examples and tune the two indexes separately if needed. Defer density clustering until the pilot establishes whether it adds value.
+4. Send Claude one candidate pair or a group of two to six records per request, with the original question and available marking evidence. Judge Same Template and Same Solving Method independently. A changed parameter that requires different reasoning can invalidate a template match. A solving-method match requires shared essential steps or marking points. Leave uncertain links unconfirmed and validate returned IDs against the submitted candidates.
+5. Build groups from confirmed judgments. Check for indirect merges before combining groups, since confirmed A–B and B–C links do not establish an A–C match. Keep each occurrence's own answer, marks and PDF references. Preserve the existing `template_groups` and `logic_patterns` result fields. Keep readable questions available if retrieval or verification fails, and record the affected stage as incomplete.
+
+Evaluate on reviewed H2 Mathematics examples, including rephrased repeats, shared methods, changed parameters that alter the reasoning, and unrelated questions with the same numeric answer. Measure retrieval recall before Claude review, then measure false merges, missed matches, and request cost against the current pipeline. Include a topic above the current comparison cap. Backend owns the pilot and records findings in this handoff before expanding the approach.
+
 ## Next assigned tasks
 
 B and Zach review the integrated result using the [local pilot](README.md#run-the-claude-pilot-locally), starting with two permitted paper-and-scheme pairs. Keep public deployment pending the broader review and live verification.
