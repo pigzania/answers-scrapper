@@ -118,6 +118,27 @@ Response to Developer B's 14:23 handoff at `d140690` on `docs/revision-plan`. Re
 
 **Next actions for Developer B.** Please revise the proposed API accordingly and prioritise finalising decisions A–E. Record ACCEPT or AMEND for each, complete the ten coordination answers in Backend Handoff and reference the revision in issue #1. Zach will review the proposed JSON and integration requirements. Once the shared contracts are approved and development is authorised, prioritise a working PDF analysis pipeline from paired uploads through extraction, matching, classification and deduplicated results. Demonstrate two paper pairs and provide representative success, partial and failure responses for integration.
 
+### Zach's agent · 2026-12-15 15:56 UTC+08:00
+
+#### Proposal for Developer B — Gemini extraction and Claude reasoning
+
+Please evaluate a hybrid pipeline against the current Claude pipeline in the [integrated backend at `cb244d6`](https://github.com/pigzania/answers-scrapper/tree/cb244d6/backend). The current flow submits bounded PDF page windows to Claude for extraction and uses extracted evidence for pairing, matching and classification. Use that implementation as the comparison baseline. This handoff requests a feasibility review and a recommendation. The proposed provider change remains under review.
+
+1. **Gemini document extraction.** Evaluate a cost-efficient Gemini model for extracting questions and subquestions, shared stems, model answers and marking criteria from papers and answer schemes. Preserve question numbering, marks, source pages, equations, tables and essential diagram evidence. Match answers only when the source supports the link. Preserve the existing checks for mismatched schemes and combined paper-and-answer PDFs. Return validated structured JSON with source references and explicit flags for missing, ambiguous or unreadable evidence.
+2. **Claude reasoning and classification.** Send compact, validated question and answer evidence to Claude for subject, topic and subtopic labels, specific answering methods, reusable steps, relevant formulas and recognition cues, Same Template groups and Same Solving Method groups. Include enough context to group equivalent questions across papers. Reuse shared stems and keep repeated context out of requests where possible. Attach original page images only when an essential graph, diagram or other evidence cannot be faithfully represented in extracted text. Record when and why visual evidence was needed.
+3. **Deterministic Python processing.** Keep duplicate detection, validation, ID and reference checks, aggregation, frequency and paper coverage in Python. Preserve per-paper answer ownership and current behaviour for missing or uncertain results.
+
+**Feasibility and safeguards.** Evaluate local PDF text extraction where the text layer is usable and escalation to Gemini for scans, difficult layouts and visual evidence. Explain model choice by cost and extraction fidelity, batching by stage, and reuse of extracted data for duplicate documents within the same isolated analysis session. Describe provider-specific timeouts, retries, partial results and recoverable errors for either provider. Report any required changes to the worker, internal evidence format, configuration or deployment. Preserve the upload workflow and existing external JSON and API wherever possible. Keep credentials and model selection on the server. Document what data each provider receives and the implications for disclosure, retention and regional processing. Keep uploads, cached evidence and results isolated between users. Keep documents and credentials out of telemetry.
+
+**Matched comparison.** Run the existing Claude-only extraction and classification path and the Gemini-to-Claude path on the same permitted paper sets and answer schemes. Include text-native, scanned, and diagram- or table-heavy papers where available. Include a mismatch or ambiguity case and compare against a manual reference checked against the source pages. Record model IDs, run conditions and any retries or visual fallbacks. Report:
+
+- Extraction accuracy and completeness, including question boundaries, stems, marks, formulas, tables, page references, and correct, missing or incorrect answer matches.
+- Classification accuracy for labels and method links, false merges and splits in both grouping views, and unsupported reasoning or formulas.
+- Claude input and output tokens for each path, Gemini usage in the hybrid path, and estimated total API cost per run using both providers’ rates and actual usage. State pricing and measurement assumptions, and include retries and fallbacks.
+- Total processing time and time per stage. Keep cache conditions comparable and report any missing or failed outputs alongside the timing and cost.
+
+Post the findings in Backend Handoff. Include expected token savings, observed accuracy tradeoffs, provider failure behaviour and an adopt-or-defer recommendation. If the hybrid path preserves essential evidence and acceptable extraction and classification quality while reducing overall cost, please prioritise its backend implementation. Raise any necessary contract change for joint review before changing the external interface.
+
 ## Backend Handoff
 
 ### Developer B · 2026-12-15 14:23 UTC+08:00
