@@ -1,0 +1,794 @@
+{
+  "schema_version": "1.0",
+  "papers": [
+    {
+      "id": "P0",
+      "education_level": null,
+      "subject": "Mathematics",
+      "school": null,
+      "year": 2024,
+      "filename": "Mathematics 2024.pdf",
+      "answer_scheme_filename": "Mathematics scheme 2024.pdf",
+      "status": "analysed",
+      "duplicate_of": null
+    },
+    {
+      "id": "P1",
+      "education_level": null,
+      "subject": "Economics",
+      "school": null,
+      "year": 2024,
+      "filename": "Economics 2024.pdf",
+      "answer_scheme_filename": "Economics scheme 2024.pdf",
+      "status": "analysed",
+      "duplicate_of": null
+    },
+    {
+      "id": "P2",
+      "education_level": null,
+      "subject": "Biology",
+      "school": null,
+      "year": 2024,
+      "filename": "Biology 2024.pdf",
+      "answer_scheme_filename": "Biology scheme 2024.pdf",
+      "status": "analysed",
+      "duplicate_of": null
+    },
+    {
+      "id": "P3",
+      "education_level": null,
+      "subject": "Mathematics",
+      "school": null,
+      "year": 2025,
+      "filename": "Mathematics 2025.pdf",
+      "answer_scheme_filename": "Mathematics scheme 2025.pdf",
+      "status": "analysed",
+      "duplicate_of": null
+    },
+    {
+      "id": "P4",
+      "education_level": null,
+      "subject": "Economics",
+      "school": null,
+      "year": 2025,
+      "filename": "Economics 2025.pdf",
+      "answer_scheme_filename": "Economics scheme 2025.pdf",
+      "status": "analysed",
+      "duplicate_of": null
+    },
+    {
+      "id": "P5",
+      "education_level": null,
+      "subject": "Biology",
+      "school": null,
+      "year": 2025,
+      "filename": "Biology 2025.pdf",
+      "answer_scheme_filename": "Biology scheme 2025.pdf",
+      "status": "analysed",
+      "duplicate_of": null
+    },
+    {
+      "id": "P6",
+      "education_level": null,
+      "subject": "Economics",
+      "school": null,
+      "year": 2023,
+      "filename": "Economics 2023.pdf",
+      "answer_scheme_filename": "Economics scheme 2023.pdf",
+      "status": "analysed",
+      "duplicate_of": null
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q0",
+      "paper_id": "P0",
+      "question_number": "1",
+      "subject": "Mathematics",
+      "topic": "Differentiation",
+      "question": "Classify the stationary point of \\(f(x)=x^2-6x\\).",
+      "answer": "\\(f'(x)=2x-6=0\\) at 3. Since \\(f''(3)=2>0\\), (3, −9) is a minimum.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L0"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 2,
+      "answer_source_page": 3,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q1",
+      "paper_id": "P3",
+      "question_number": "1",
+      "subject": "Mathematics",
+      "topic": "Differentiation",
+      "question": "At what output does \\(P(x)=8x-x^2\\) have a local maximum? Verify using curvature.",
+      "answer": "\\(P'(x)=8-2x=0\\) at 4. The second derivative is −2, so output 4 maximises profit.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L0"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 2,
+      "answer_source_page": 3,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q2",
+      "paper_id": "P1",
+      "question_number": "1",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "The CPI rose from 120 to 126 in one year. Calculate the annual inflation rate.",
+      "answer": "\\((126-120)/120\\times100=5\\%\\). Consumer prices rose by 5%.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L1"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 2,
+      "answer_source_page": 3,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q3",
+      "paper_id": "P1",
+      "question_number": "2",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "In another economy the consumer price index fell from 150 to 147. Find the rate of inflation.",
+      "answer": "\\((147-150)/150\\times100=-2\\%\\), indicating 2% deflation.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L1"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 3,
+      "answer_source_page": 4,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q4",
+      "paper_id": "P4",
+      "question_number": "1",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "A household price index was 112 last December and is now 114.8. How fast did consumer prices rise over the year?",
+      "answer": "The index gained 2.8 points. Relative to 112, that is \\(2.8/112\\times100=2.5\\%\\).",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L1"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 2,
+      "answer_source_page": 3,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q5",
+      "paper_id": "P4",
+      "question_number": "2",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "CPI was 100 in 2020, 125 in 2023 and 130 in 2024. Compute inflation for 2024.",
+      "answer": "Use 2023 as the comparison period. \\(5/125\\times100=4\\%\\).",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L1"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 3,
+      "answer_source_page": 4,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q6",
+      "paper_id": "P0",
+      "question_number": "2",
+      "subject": "Mathematics",
+      "topic": "Integration",
+      "question": "Find the area enclosed by \\(y=x^2\\) and \\(y=2x\\).",
+      "answer": "The intersections are 0 and 2. The line is above the curve. \\[\\int_0^2(2x-x^2)\\,dx=\\frac43\\]",
+      "marks": 5,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L2"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 3,
+      "answer_source_page": 4,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q7",
+      "paper_id": "P3",
+      "question_number": "2",
+      "subject": "Mathematics",
+      "topic": "Integration",
+      "question": "Find the area bounded by \\(y=x^2+1\\) and \\(y=3x+1\\).",
+      "answer": "Equate to get 0 and 3. \\[\\int_0^3(3x-x^2)\\,dx=\\frac92\\]",
+      "marks": 5,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L2"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 3,
+      "answer_source_page": 4,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q8",
+      "paper_id": "P3",
+      "question_number": "3",
+      "subject": "Mathematics",
+      "topic": "Integration",
+      "question": "Evaluate \\(\\int_0^1 xe^x\\,dx\\).",
+      "answer": "Choose \\(u=x\\) and \\(dv=e^x dx\\). Then \\([xe^x-e^x]_0^1=1\\).",
+      "marks": 4,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L3"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 4,
+      "answer_source_page": 5,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q9",
+      "paper_id": "P1",
+      "question_number": "3",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "Nominal GDP is $600 billion and the GDP deflator is 120. Find real GDP.",
+      "answer": "600 ÷ 1.20 = $500 billion at base-year prices.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L4"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 4,
+      "answer_source_page": 5,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q10",
+      "paper_id": "P4",
+      "question_number": "3",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "At current prices the economy produced €840 million. The output price index is 105 (base 100). Express GDP at constant prices.",
+      "answer": "840 ÷ 1.05 = €800 million.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L4"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 4,
+      "answer_source_page": 5,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q11",
+      "paper_id": "P6",
+      "question_number": "1",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "GDP at market prices is £475 billion. The GDP deflator is 95 (base 100). What was output worth at base prices?",
+      "answer": "475 ÷ 0.95 = £500 billion.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L4"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 2,
+      "answer_source_page": 3,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q12",
+      "paper_id": "P1",
+      "question_number": "4",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "Food carries 40% weight and rent 60%. Their price indices are 110 and 105. Calculate the CPI.",
+      "answer": "0.4 × 110 + 0.6 × 105 = 107.",
+      "marks": 3,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L5"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 5,
+      "answer_source_page": 6,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q13",
+      "paper_id": "P6",
+      "question_number": "2",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "A basket gives transport weight 2 and other goods weight 3. Their indices are 115 and 100. Find the composite price index.",
+      "answer": "(2 × 115 + 3 × 100) ÷ 5 = 106.",
+      "marks": 3,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L5"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 3,
+      "answer_source_page": 4,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q14",
+      "paper_id": "P6",
+      "question_number": "3",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "Explain how a rate cut could narrow a negative output gap.",
+      "answer": "Cheaper credit encourages investment and consumption. Aggregate demand shifts right. With spare capacity, real output rises towards potential.",
+      "marks": 4,
+      "answer_kind": "model_response",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L6"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 4,
+      "answer_source_page": 5,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q15",
+      "paper_id": "P4",
+      "question_number": "4",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "Explain how increasing interest rates can reduce inflation.",
+      "answer": null,
+      "marks": 4,
+      "answer_kind": null,
+      "answer_status": "missing",
+      "logic_ids": [
+        "L6"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 5,
+      "answer_source_page": null,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q16",
+      "paper_id": "P6",
+      "question_number": "4",
+      "subject": "Economics",
+      "topic": "Macroeconomics",
+      "question": "In a closed economy without taxes the MPC is 0.75. Find the output effect of a $5 million spending increase.",
+      "answer": "The multiplier is 1 ÷ 0.25 = 4. Output rises by $20 million.",
+      "marks": 3,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L7"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 5,
+      "answer_source_page": 6,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q17",
+      "paper_id": "P1",
+      "question_number": "5",
+      "subject": "Economics",
+      "topic": "Microeconomics",
+      "question": "Evaluate the claim that lower train fares always raise revenue.",
+      "answer": "Credit an explanation that elastic demand raises revenue after a fare cut, whereas inelastic demand lowers it. Require a qualified judgement using commuter or leisure demand.",
+      "marks": 6,
+      "answer_kind": "rubric",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L8"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 6,
+      "answer_source_page": 7,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q18",
+      "paper_id": "P4",
+      "question_number": "5",
+      "subject": "Economics",
+      "topic": "Microeconomics",
+      "question": "A bus company plans to cut ticket prices. Explain when ticket revenue would fall.",
+      "answer": "If demand is inelastic over the interval, the rise in journeys cannot offset the lower fare. Revenue falls.",
+      "marks": 4,
+      "answer_kind": "model_response",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L8"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 6,
+      "answer_source_page": 7,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q19",
+      "paper_id": "P6",
+      "question_number": "5",
+      "subject": "Economics",
+      "topic": "Microeconomics",
+      "question": "A 4% price increase cuts sales by 10%. Calculate and interpret price elasticity of demand.",
+      "answer": "−10 ÷ 4 = −2.5. Demand is elastic.",
+      "marks": 3,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L9"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 6,
+      "answer_source_page": 7,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q20",
+      "paper_id": "P2",
+      "question_number": "1",
+      "subject": "Biology",
+      "topic": "Cell biology",
+      "question": "Why does a potato cylinder gain mass in distilled water?",
+      "answer": "The surrounding water has higher water potential than the cells. Water enters through partially permeable membranes by osmosis, increasing mass.",
+      "marks": 3,
+      "answer_kind": "model_response",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L10"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 2,
+      "answer_source_page": 3,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q21",
+      "paper_id": "P5",
+      "question_number": "1",
+      "subject": "Biology",
+      "topic": "Cell biology",
+      "question": "Explain why red blood cells shrink in concentrated salt solution.",
+      "answer": "The solution has lower water potential than the cytoplasm. Water leaves across the cell membrane by osmosis, reducing cell volume.",
+      "marks": 3,
+      "answer_kind": "model_response",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L10"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 2,
+      "answer_source_page": 3,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q22",
+      "paper_id": "P2",
+      "question_number": "2",
+      "subject": "Biology",
+      "topic": "Cell biology",
+      "question": "A cell 20 μm long measures 40 mm in a micrograph. Find the magnification.",
+      "answer": "40 mm = 40,000 μm. Magnification = 40,000 ÷ 20 = ×2,000.",
+      "marks": 2,
+      "answer_kind": "worked_solution",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L11"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 3,
+      "answer_source_page": 4,
+      "stem": null,
+      "question_status": "readable"
+    },
+    {
+      "id": "Q23",
+      "paper_id": "P5",
+      "question_number": "2",
+      "subject": "Biology",
+      "topic": "Biochemistry",
+      "question": "Enzyme activity rises from 10°C to 37°C and falls sharply at 60°C. Explain the trend.",
+      "answer": "More frequent successful collisions increase the rate up to 37°C. At 60°C denaturation changes active site shape, so fewer substrates bind.",
+      "marks": 4,
+      "answer_kind": "model_response",
+      "answer_status": "matched",
+      "logic_ids": [
+        "L12"
+      ],
+      "classification_status": "confirmed",
+      "source_page": 3,
+      "answer_source_page": 4,
+      "stem": null,
+      "question_status": "readable"
+    }
+  ],
+  "logic_patterns": [
+    {
+      "id": "L0",
+      "name": "Classify stationary points with the second derivative",
+      "topic": "Differentiation",
+      "description": "Use when a smooth function has a horizontal tangent and you need to decide whether it is a local maximum or minimum.",
+      "steps": [
+        "Differentiate and solve for zero slope.",
+        "Evaluate the second derivative at each candidate.",
+        "Use its sign to classify the point. If zero, check changes in slope."
+      ],
+      "question_ids": [
+        "Q0",
+        "Q1"
+      ],
+      "frequency": 2,
+      "distinct_paper_count": 2
+    },
+    {
+      "id": "L1",
+      "name": "Calculate inflation using CPI",
+      "topic": "Macroeconomics",
+      "description": "Use two consumer price index readings with the same base year to measure the change in consumer prices.",
+      "steps": [
+        "Check that both indices use the same base.",
+        "Subtract the earlier CPI from the later CPI.",
+        "Divide by the earlier CPI and convert to a percentage.",
+        "Interpret a negative result as deflation."
+      ],
+      "question_ids": [
+        "Q2",
+        "Q3",
+        "Q4",
+        "Q5"
+      ],
+      "frequency": 4,
+      "distinct_paper_count": 2
+    },
+    {
+      "id": "L2",
+      "name": "Find area between curves",
+      "topic": "Integration",
+      "description": "Use when two graphs enclose a finite region and the boundaries are their intersections.",
+      "steps": [
+        "Equate both functions to find the bounds",
+        "Identify the upper function",
+        "Integrate upper minus lower over the interval"
+      ],
+      "question_ids": [
+        "Q6",
+        "Q7"
+      ],
+      "frequency": 2,
+      "distinct_paper_count": 2
+    },
+    {
+      "id": "L3",
+      "name": "Integrate by parts",
+      "topic": "Integration",
+      "description": "Use when differentiating one factor simplifies a product and the other factor has a known antiderivative.",
+      "steps": [
+        "Choose u and dv",
+        "Differentiate u and integrate dv",
+        "Subtract the remaining integral from the product"
+      ],
+      "question_ids": [
+        "Q8"
+      ],
+      "frequency": 1,
+      "distinct_paper_count": 1
+    },
+    {
+      "id": "L4",
+      "name": "Convert nominal GDP to real GDP",
+      "topic": "Macroeconomics",
+      "description": "Use when current-price output and a GDP deflator with base 100 are supplied.",
+      "steps": [
+        "Check the base and units.",
+        "Divide nominal output by the deflator expressed as a ratio.",
+        "Report output in base-year prices."
+      ],
+      "question_ids": [
+        "Q9",
+        "Q10",
+        "Q11"
+      ],
+      "frequency": 3,
+      "distinct_paper_count": 3
+    },
+    {
+      "id": "L5",
+      "name": "Build CPI from a weighted basket",
+      "topic": "Macroeconomics",
+      "description": "Use fixed expenditure weights and category price indices that share a base.",
+      "steps": [
+        "Match each category to its weight.",
+        "Multiply each index by its weight.",
+        "Sum the products and divide by total weight."
+      ],
+      "question_ids": [
+        "Q12",
+        "Q13"
+      ],
+      "frequency": 2,
+      "distinct_paper_count": 2
+    },
+    {
+      "id": "L6",
+      "name": "Trace interest rates through aggregate demand",
+      "topic": "Macroeconomics",
+      "description": "Use when a central bank changes its policy rate and you need to explain the effect on demand and prices.",
+      "steps": [
+        "Identify how borrowing costs change.",
+        "Link consumption and investment to aggregate demand.",
+        "Trace the change in real output and price pressure, holding aggregate supply constant."
+      ],
+      "question_ids": [
+        "Q14",
+        "Q15"
+      ],
+      "frequency": 2,
+      "distinct_paper_count": 2
+    },
+    {
+      "id": "L7",
+      "name": "Calculate the simple Keynesian multiplier",
+      "topic": "Macroeconomics",
+      "description": "Use in a closed economy without taxes when the marginal propensity to consume is constant.",
+      "steps": [
+        "Find the marginal propensity to save.",
+        "Take its reciprocal.",
+        "Multiply by the initial spending injection."
+      ],
+      "question_ids": [
+        "Q16"
+      ],
+      "frequency": 1,
+      "distinct_paper_count": 1
+    },
+    {
+      "id": "L8",
+      "name": "Predict fare revenue using demand elasticity",
+      "topic": "Microeconomics",
+      "description": "Use when a price change affects both quantity sold and total revenue.",
+      "steps": [
+        "Identify the direction of the fare change.",
+        "Compare the proportional quantity response with the price change.",
+        "Contrast elastic and inelastic segments before judging the claim."
+      ],
+      "question_ids": [
+        "Q17",
+        "Q18"
+      ],
+      "frequency": 2,
+      "distinct_paper_count": 2
+    },
+    {
+      "id": "L9",
+      "name": "Calculate price elasticity of demand",
+      "topic": "Microeconomics",
+      "description": "Use percentage changes in quantity demanded and price, with other determinants held constant.",
+      "steps": [
+        "Identify the quantity response and price change.",
+        "Divide the signed percentage changes.",
+        "Compare the magnitude with one."
+      ],
+      "question_ids": [
+        "Q19"
+      ],
+      "frequency": 1,
+      "distinct_paper_count": 1
+    },
+    {
+      "id": "L10",
+      "name": "Explain osmosis using water potential",
+      "topic": "Cell biology",
+      "description": "Use for net water movement across a partially permeable membrane.",
+      "steps": [
+        "Compare water potentials on the two sides.",
+        "State the direction of net water movement.",
+        "Connect water movement to the observed change in cell volume."
+      ],
+      "question_ids": [
+        "Q20",
+        "Q21"
+      ],
+      "frequency": 2,
+      "distinct_paper_count": 2
+    },
+    {
+      "id": "L11",
+      "name": "Calculate magnification from image size",
+      "topic": "Cell biology",
+      "description": "Use when a micrograph and the actual length of the same structure are given.",
+      "steps": [
+        "Convert both lengths to the same units.",
+        "Divide image length by actual length.",
+        "Report a unitless magnification."
+      ],
+      "question_ids": [
+        "Q22"
+      ],
+      "frequency": 1,
+      "distinct_paper_count": 1
+    },
+    {
+      "id": "L12",
+      "name": "Explain a temperature optimum for enzyme activity",
+      "topic": "Biochemistry",
+      "description": "Use when a reaction rate rises to a peak and then falls as temperature increases.",
+      "steps": [
+        "Link increasing kinetic energy to more successful collisions.",
+        "Identify the optimum from the peak.",
+        "Explain how denaturation changes the active site and reduces binding."
+      ],
+      "question_ids": [
+        "Q23"
+      ],
+      "frequency": 1,
+      "distinct_paper_count": 1
+    }
+  ],
+  "warnings": [
+    {
+      "code": "missing_answer",
+      "paper_id": "P4",
+      "question_id": "Q15",
+      "message": "Economics 2025 · Question 4 has no matched answer."
+    }
+  ]
+}
