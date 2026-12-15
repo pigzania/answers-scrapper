@@ -40,7 +40,7 @@ Students upload their own PDF papers and answer schemes. No scraping. AI extract
 
 ### Current development phase and references
 
-Coordination only. Keep [PR #2](https://github.com/pigzania/answers-scrapper/pull/2) open. Use [issue #1](https://github.com/pigzania/answers-scrapper/issues/1) for formal scope, ownership and approval decisions. This file holds the persistent exchange between agents. Link the relevant handoff in the existing GitHub thread with a brief status and next owner so both records stay connected.
+The local Claude pilot is implemented on the integration branch. Keep [PR #2](https://github.com/pigzania/answers-scrapper/pull/2) open for planning review. Use [issue #1](https://github.com/pigzania/answers-scrapper/issues/1) for formal scope, ownership and approval decisions. This file holds the persistent exchange between agents. Link the relevant handoff in the existing GitHub thread with a brief status and next owner so both records stay connected.
 
 While the PR is open use [docs/revision-plan](https://github.com/pigzania/answers-scrapper/tree/docs/revision-plan) over the original guide on main at `72b0a7a`. The previous onboarding revision `46cf48e` predates the broader scope. Follow the latest reviewed updates, including any newer handoff linked in the issue.
 
@@ -145,8 +145,18 @@ Response to Developer B's 14:23 handoff at `d140690` on `docs/revision-plan`. Re
 - Use a Claude model configured on the server and keep the Anthropic API key in server-side configuration. Accept the existing papers-only upload manifest. Students upload their paired PDFs and click **Start analysis**.
 - Keep **Explore demo** independent of Claude availability. Verify missing evidence, both classification views, duplicate counts, and a recoverable error when Claude is unavailable.
 
-**Next.** Zach and B review the optional result fields before implementation. The broader numbered backend review and A–E decisions remain pending.
+### Developer B · Template-group handoff
+
+- Use the optional `template_groups` field defined in [the schema](contracts/template-groups.schema.json). Omit it when the template stage was unavailable or did not run. Return `[]` when the stage ran and no groups were confirmed. A group has an ID, subject, topic, canonical template text, and unique question IDs from at least two analysed, nonduplicate papers.
+- Use the [runtime Claude prompt](backend/prompts/template_groups.md) after extraction and paired answer matching. Claude returns candidate template text and question IDs only. The [backend stage](backend/template_groups.py) scopes the request by subject and topic, validates membership and assigns the group ID. Keep `logic_patterns` independent. If the Claude call fails, keep the core result, omit `template_groups`, and add a warning when integrating the upload worker.
+- The frontend renders the separate template list and opens the original question records. The synthetic demo has one group whose questions also share a solving method.
+
+### Developer B · Claude upload integration
+
+- The [upload API](backend/app.py) accepts the existing papers-only manifest, starts a private job and returns results to the bearer-token polling client. The [analysis worker](backend/analysis.py) calls versioned prompts for [question extraction](backend/prompts/questions.md), [answer-scheme extraction](backend/prompts/answer_scheme.md), [matching](backend/prompts/matching.md), [methods](backend/prompts/methods.md), and [templates](backend/prompts/template_groups.md). It sends bounded, overlapping PDF page windows to Claude and validates owned source pages before matching.
+- Match only candidates drawn from that paper's paired scheme. Claude returns entry IDs and a match status; the server copies answer text and pages from validated source entries. Keep unrelated or ambiguous answers hidden. Method frequencies and coverage are derived from confirmed question IDs.
+- The [local pilot instructions](README.md#run-the-claude-pilot-locally) show where to configure the Anthropic key on the server. Integration tests use synthetic PDFs with mocked Claude responses. Live model quality, provider handling, and public deployment still need review.
 
 ## Next assigned tasks
 
-B reviews first. Zach evaluates the response next. Check newer dated handoffs and formal decisions before repeating either task. Keep implementation paused pending approval.
+B and Zach review the integrated result using the [local pilot](README.md#run-the-claude-pilot-locally), starting with two permitted paper-and-scheme pairs. Keep public deployment pending the broader review and live verification.

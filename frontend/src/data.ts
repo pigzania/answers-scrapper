@@ -19,6 +19,7 @@ export type Question = {
   answer_status: string
   answer_kind: string | null
   answer_source_page: number | null
+  answer_source_pages?: number[]
   logic_ids: string[]
   classification_status: string
   stem: string | null
@@ -27,6 +28,9 @@ export type Question = {
   subject: string | null
   question: string | null
   source_page: number | null
+  source_pages?: number[]
+  stem_source_pages?: number[]
+  section?: string | null
 }
 type Pattern = {
   id: string
@@ -39,11 +43,19 @@ type Pattern = {
   topic: string | null
   guide?: { subtopic: string | null; formula: string | null }
 }
+export type TemplateGroup = {
+  id: string
+  subject: string
+  topic: string
+  template: string
+  question_ids: string[]
+}
 export type Result = {
   schema_version: string
   papers: Paper[]
   questions: Question[]
   logic_patterns: Pattern[]
+  template_groups?: TemplateGroup[]
   warnings: {
     message: string
     paper_id?: string | null
@@ -67,6 +79,40 @@ export async function loadDemo(): Promise<Result> {
 export const unique = <T>(values: T[]) => Array.from(new Set(values))
 export const subjectOf = (q: Question) => q.subject?.trim() || 'Unknown'
 export const topicOf = (q: Question) => q.topic?.trim() || 'Unclassified'
+function relatedTemplates(data: Result, questions: Question[], subject: string) {
+  if (!Array.isArray(data.template_groups)) return []
+  const byId = new Map(questions.map((q) => [q.id, q]))
+  const duplicatePapers = new Set(
+    data.papers.filter((p) => p.duplicate_of).map((p) => p.id),
+  )
+  return data.template_groups.flatMap((group) => {
+    if (
+      !group ||
+      (subject && group.subject !== subject) ||
+      typeof group.id !== 'string' ||
+      !group.id ||
+      typeof group.template !== 'string' ||
+      !group.template.trim() ||
+      !Array.isArray(group.question_ids) ||
+      new Set(group.question_ids).size !== group.question_ids.length
+    )
+      return []
+    const related = group.question_ids
+      .map((id) => byId.get(id))
+      .filter(
+        (q): q is Question =>
+          !!q &&
+          !duplicatePapers.has(q.paper_id) &&
+          q.subject?.trim() === group.subject &&
+          q.topic?.trim() === group.topic,
+      )
+    const coverage = new Set(related.map((q) => q.paper_id)).size
+    return related.length === group.question_ids.length && coverage >= 2
+      ? [{ ...group, related, count: related.length, coverage }]
+      : []
+  })
+}
+
 export function summarise(data: Result, subject = '') {
   const analysed = new Set(
     data.papers.filter((p) => p.status === 'analysed').map((p) => p.id),
@@ -101,7 +147,18 @@ export function summarise(data: Result, subject = '') {
     })
     .filter((m) => m.count)
     .sort((a, b) => b.count - a.count)
-  return { papers, questions, patterns, all, subject, subjects, warnings }
+  const templates = relatedTemplates(data, questions, subject)
+  return {
+    papers,
+    questions,
+    patterns,
+    templates,
+    all,
+    subject,
+    subjects,
+    warnings,
+    hasTemplateData: Array.isArray(data.template_groups),
+  }
 }
 export type Summary = ReturnType<typeof summarise>
 export type Row = { paper: File; scheme?: File }

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Template groups in an analysis result",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "subject", "topic", "template", "question_ids"],
+    "properties": {
+      "id": { "type": "string", "minLength": 1 },
+      "subject": { "type": "string", "minLength": 1 },
+      "topic": { "type": "string", "minLength": 1 },
+      "template": { "type": "string", "minLength": 1, "maxLength": 320 },
+      "question_ids": {
+        "type": "array",
+        "minItems": 2,
+        "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

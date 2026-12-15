@@ -1,0 +1,156 @@
+import json
+import time
+import unittest
+from io import BytesIO
+
+from fastapi.testclient import TestClient
+from pypdf import PdfReader, PdfWriter
+
+from backend.analysis import Pdf, page_windows
+from backend.app import create_app
+from backend.claude import ClaudeError
+
+
+def make_pdf(title, pages=1):
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=595, height=842)
+    writer.add_metadata({"/Title": title})
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+class FakeClaude:
+    def __init__(self, fail_templates=False):
+        self.fail_templates = fail_templates
+        self.tasks = []
+
+    def __call__(self, task, schema, inputs, document=None, *, timeout):
+        self.tasks.append(task)
+        if not 0 < timeout <= 90:
+            raise AssertionError("Unexpected provider timeout")
+        if task in {"questions", "answer_scheme"}:
+            name = PdfReader(BytesIO(document)).metadata.title
+            if task == "questions":
+                value = 3 if name == "paper-a" else 5
+                return {
+                    "school": "Demo School", "year": 2025, "education_level": "H2",
+                    "parts": [{
+                        "section": "A", "question_number": "1(a)", "stem": None,
+                        "question": f"Find the area of a square with side length {value}.",
+                        "marks": 1, "source_pages": [1], "stem_source_pages": [], "evidence_incomplete": False,
+                    }],
+                }
+            return {"entries": [{
+                "section": "A", "covered_numbers": ["Question 1(a)"], "anchor_text": None,
+                "answer": "3² = 9" if name == "key-a" else "5² = 25",
+                "answer_kind": "worked_solution", "source_pages": [1], "unreadable": False,
+            }]}
+        if task == "matching":
+            return {"matches": [{
+                "question_id": item["question_id"], "answer_ids": [item["candidates"][0]["id"]],
+                "status": "matched",
+            } for item in inputs["parts"]]}
+        ids = [row["id"] for row in inputs["questions"]]
+        if task == "methods":
+            return {
+                "labels": [{"question_id": qid, "subject": "Mathematics", "topic": "Geometry"} for qid in ids],
+                "methods": [{
+                    "name": "Area of a square", "description": "Square the side length.",
+                    "steps": ["Square the side length"], "question_ids": ids,
+                }],
+            }
+        if task == "template_groups":
+            if self.fail_templates:
+                raise ClaudeError("Rate limited")
+            return {"groups": [{"question_ids": ids, "template": "Find the area of a square with side length [length]."}]}
+        raise AssertionError(f"Unexpected task {task}")
+
+
+def submit(client, include_duplicate=True):
+    files = {
+        "paper_0": ("a.pdf", make_pdf("paper-a"), "application/pdf"),
+        "scheme_0": ("a-key.pdf", make_pdf("key-a"), "application/pdf"),
+        "paper_1": ("b.pdf", make_pdf("paper-b"), "application/pdf"),
+        "scheme_1": ("b-key.pdf", make_pdf("key-b"), "application/pdf"),
+    }
+    rows = [
+        {"id": "P1", "paper_field": "paper_0", "answer_scheme_field": "scheme_0"},
+        {"id": "P2", "paper_field": "paper_1", "answer_scheme_field": "scheme_1"},
+    ]
+    if include_duplicate:
+        files["paper_2"] = ("copy.pdf", files["paper_0"][1], "application/pdf")
+        rows.append({"id": "P3", "paper_field": "paper_2", "answer_scheme_field": None})
+    return client.post("/api/v1/analyses", files=files, data={"manifest": json.dumps({"papers": rows})})
+
+
+def completed(client, job):
+    path = f"/api/v1/analyses/{job['analysis_id']}"
+    headers = {"Authorization": f"Bearer {job['access_token']}"}
+    for _ in range(150):
+        result = client.get(path, headers=headers)
+        if result.json()["status"] in {"completed", "failed"}:
+            return result
+        time.sleep(0.02)
+    raise AssertionError("Analysis did not finish")
+
+
+class UploadServiceTest(unittest.TestCase):
+    def test_paired_upload_to_completed_result_and_access_token(self):
+        fake = FakeClaude()
+        with TestClient(create_app(ask=fake, ready=lambda: True)) as client:
+            start = submit(client)
+            self.assertEqual(start.status_code, 202, start.text)
+            job = start.json()
+            path = f"/api/v1/analyses/{job['analysis_id']}"
+            self.assertEqual(client.get(path).status_code, 401)
+            self.assertEqual(client.get(path, headers={"Authorization": "Bearer another-student"}).status_code, 404)
+            response = completed(client, job)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json()["status"], "completed", response.text)
+        result = response.json()["result"]
+        self.assertEqual([q["answer"] for q in result["questions"]], ["3² = 9", "5² = 25"])
+        self.assertEqual([q["answer_source_pages"] for q in result["questions"]], [[1], [1]])
+        self.assertEqual(result["papers"][2]["duplicate_of"], "P1")
+        self.assertEqual(result["logic_patterns"][0]["frequency"], 2)
+        self.assertEqual(result["template_groups"][0]["question_ids"], ["P1-Q1", "P2-Q1"])
+        self.assertEqual(fake.tasks, [
+            "questions", "answer_scheme", "questions", "answer_scheme",
+            "matching", "matching", "methods", "template_groups",
+        ])
+
+    def test_provider_failure_keeps_completed_core_analysis(self):
+        with TestClient(create_app(ask=FakeClaude(fail_templates=True), ready=lambda: True)) as client:
+            response = completed(client, submit(client).json()).json()
+        self.assertEqual(response["status"], "completed")
+        result = response["result"]
+        self.assertNotIn("template_groups", result)
+        self.assertTrue(any(w["code"] == "templates_unavailable" for w in result["warnings"]))
+
+    def test_requires_configuration_and_rejects_manifest_credentials(self):
+        with TestClient(create_app(ready=lambda: False)) as client:
+            self.assertEqual(client.get("/api/v1/health").status_code, 503)
+            self.assertEqual(submit(client).status_code, 503)
+        with TestClient(create_app(ready=lambda: True)) as client:
+            invalid = {"papers": [], "model_id": "browser-selected"}
+            response = client.post("/api/v1/analyses", data={"manifest": json.dumps(invalid)},
+                                   files={"paper_0": ("a.pdf", make_pdf("a"), "application/pdf")})
+            self.assertEqual(response.status_code, 400)
+
+    def test_provider_authentication_failure_is_reported_without_provider_details(self):
+        def rejected_key(*_args, **_kwargs):
+            raise ClaudeError("Private provider response", status=401)
+
+        with TestClient(create_app(ask=rejected_key, ready=lambda: True)) as client:
+            response = completed(client, submit(client).json()).json()
+        self.assertEqual(response["status"], "failed")
+        self.assertEqual(response["error"]["code"], "claude_credentials")
+        self.assertNotIn("Private provider response", response["error"]["message"])
+
+    def test_page_windows_cover_every_page_with_adjacent_context(self):
+        windows = list(page_windows(Pdf("large.pdf", make_pdf("large", 18), 18)))
+        self.assertEqual([(a, b, c, d) for _, a, b, c, d in windows], [
+            (1, 1, 8, 9), (8, 9, 16, 17), (16, 17, 18, 18),
+        ])
+        self.assertEqual([len(PdfReader(BytesIO(blob)).pages) for blob, *_ in windows], [9, 10, 3])

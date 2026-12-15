@@ -1,0 +1,355 @@
+"""Extract source evidence, match paired schemes, and aggregate revision groups."""
+
+import hashlib
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from io import BytesIO
+
+from pypdf import PdfReader, PdfWriter
+
+from .claude import ClaudeError, ask_claude
+from .template_groups import RESPONSE_SCHEMA, TemplateClassificationError, add_template_groups
+
+
+def obj(**properties):
+    return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+
+def array(items):
+    return {"type": "array", "items": items}
+
+
+STR = {"type": "string"}
+TEXT = {"type": ["string", "null"]}
+INT = {"type": "integer"}
+NUMBER = {"type": ["integer", "null"]}
+BOOL = {"type": "boolean"}
+KINDS = ["worked_solution", "model_response", "answer_key", "rubric"]
+QUESTIONS = obj(
+    school=TEXT, year=NUMBER, education_level=TEXT,
+    parts=array(obj(
+        section=TEXT, question_number=TEXT, stem=TEXT, question=TEXT, marks=NUMBER,
+        source_pages=array(INT), stem_source_pages=array(INT), evidence_incomplete=BOOL,
+    )),
+)
+ANSWERS = obj(entries=array(obj(
+    section=TEXT, covered_numbers=array(STR), anchor_text=TEXT, answer=TEXT,
+    answer_kind={"type": "string", "enum": KINDS}, source_pages=array(INT), unreadable=BOOL,
+)))
+MATCHES = obj(matches=array(obj(
+    question_id=STR, answer_ids=array(STR),
+    status={"type": "string", "enum": ["matched", "uncertain", "missing", "unreadable"]},
+)))
+METHODS = obj(
+    labels=array(obj(question_id=STR, subject=TEXT, topic=TEXT)),
+    methods=array(obj(name=STR, description=STR, steps=array(STR), question_ids=array(STR))),
+)
+
+
+@dataclass(frozen=True)
+class Pdf:
+    filename: str
+    data: bytes
+    pages: int
+
+
+@dataclass(frozen=True)
+class Pair:
+    id: str
+    paper: Pdf
+    scheme: Pdf | None
+
+
+class NoReadablePapers(RuntimeError):
+    pass
+
+
+def text(value):
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def normalized(value):
+    return re.sub(r"[^\w]", "", unicodedata.normalize("NFKC", value or "").casefold())
+
+
+def number_key(value):
+    return re.sub(r"^(?:question|q)(?=\d)", "", normalized(value))
+
+
+def page_windows(pdf, size=8):
+    """Send original PDF windows with one adjacent page on each side for context."""
+    if pdf.pages <= size:
+        yield pdf.data, 1, 1, pdf.pages, pdf.pages
+        return
+    reader = PdfReader(BytesIO(pdf.data))
+    for first in range(1, pdf.pages + 1, size):
+        last = min(first + size - 1, pdf.pages)
+        window_start, window_end = max(1, first - 1), min(last + 1, pdf.pages)
+        writer = PdfWriter()
+        for index in range(window_start - 1, window_end):
+            writer.add_page(reader.pages[index])
+        output = BytesIO()
+        writer.write(output)
+        yield output.getvalue(), window_start, first, last, window_end
+
+
+def source_pages(entry, window_start, first, last, window_end):
+    pages = entry.get("source_pages")
+    if not isinstance(pages, list) or not pages:
+        return []
+    if any(type(page) is not int or not window_start <= page <= window_end for page in pages):
+        return []
+    return sorted(set(pages)) if first <= min(pages) <= last else []
+
+
+def extract(pdf, is_scheme, ask, on_failure):
+    task, schema, field = ("answer_scheme", ANSWERS, "entries") if is_scheme else ("questions", QUESTIONS, "parts")
+    records, metadata = [], []
+    for document, start, first, last, end in page_windows(pdf):
+        try:
+            response = ask(task, schema, {"first_page": start, "owned_pages": [first, last]}, document)
+        except ClaudeError as exc:
+            if exc.status in {401, 403, 404}:
+                raise
+            on_failure(first, last)
+            continue
+        metadata.append(response)
+        for record in response[field]:
+            pages = source_pages(record, start, first, last, end)
+            if pages:
+                stem_pages = [
+                    page for page in record.get("stem_source_pages", [])
+                    if type(page) is int and start <= page <= end
+                ]
+                records.append({**record, "source_pages": pages, "stem_source_pages": sorted(set(stem_pages))})
+    return records, metadata
+
+
+def agreed_metadata(rows, key):
+    values = [row.get(key) for row in rows if row.get(key) is not None]
+    return values[0] if values and all(value == values[0] for value in values) else None
+
+
+def deduplicate(pairs):
+    groups = defaultdict(list)
+    for pair in pairs:
+        groups[hashlib.sha256(pair.paper.data).digest()].append(pair)
+    canonical, duplicates, conflicts = {}, {}, set()
+    for copies in groups.values():
+        primary = next((pair for pair in copies if pair.scheme), copies[0])
+        schemes = {hashlib.sha256(pair.scheme.data).digest() for pair in copies if pair.scheme}
+        canonical[primary.id] = primary
+        duplicates.update({pair.id: primary.id for pair in copies if pair.id != primary.id})
+        if len(schemes) > 1:
+            conflicts.add(primary.id)
+    return canonical, duplicates, conflicts
+
+
+def question_records(parts, paper_id):
+    seen = set()
+    questions = []
+    for part in parts:
+        number = text(part.get("question_number"))
+        section = text(part.get("section"))
+        pages = part["source_pages"]
+        question = text(part.get("question"))
+        # Keep unlabeled subparts distinct when their wording differs.
+        identity = (normalized(section), number_key(number), None if number else (pages[0], question))
+        if identity in seen:
+            continue
+        seen.add(identity)
+        marks = part.get("marks")
+        questions.append({
+            "id": f"{paper_id}-Q{len(questions) + 1}", "paper_id": paper_id,
+            "question_number": number or "", "section": section,
+            "stem": text(part.get("stem")), "question": question,
+            "question_status": "readable" if question else "unreadable",
+            "source_page": pages[0], "source_pages": pages, "stem_source_pages": part["stem_source_pages"],
+            "marks": marks if type(marks) is int and marks >= 0 else None,
+            "evidence_incomplete": bool(part.get("evidence_incomplete")),
+            "subject": None, "topic": None, "answer": None, "answer_kind": None,
+            "answer_status": "missing", "answer_source_page": None, "answer_source_pages": [],
+            "classification_status": "unclassified", "logic_ids": [],
+        })
+    return questions
+
+
+def match_answers(questions, answers, ask):
+    entries = {f"S{i}": entry for i, entry in enumerate(answers, 1)}
+    by_number = defaultdict(list)
+    for entry_id, entry in entries.items():
+        for number in set(map(number_key, entry["covered_numbers"])) - {""}:
+            by_number[number].append(entry_id)
+    eligible = {}
+    jobs = []
+    for q in questions:
+        if q["question_status"] != "readable":
+            continue
+        label = number_key(q["question_number"])
+        candidates = [
+            entry_id for entry_id in by_number[label]
+            if not q["section"] or not entries[entry_id]["section"]
+            or normalized(q["section"]) == normalized(entries[entry_id]["section"])
+        ]
+        if candidates:
+            eligible[q["id"]] = set(candidates)
+            jobs.append({
+                "question_id": q["id"], "number": q["question_number"], "section": q["section"],
+                "question": q["question"], "stem": q["stem"],
+                "candidates": [{"id": entry_id, **entries[entry_id]} for entry_id in candidates],
+            })
+    by_id = {q["id"]: q for q in questions}
+    failures = 0
+    for start in range(0, len(jobs), 16):
+        batch = jobs[start:start + 16]
+        batch_ids = {item["question_id"] for item in batch}
+        try:
+            decisions = ask("matching", MATCHES, {"parts": batch})["matches"]
+        except ClaudeError:
+            failures += 1
+            for id_ in batch_ids:
+                by_id[id_]["answer_status"] = "uncertain"
+            continue
+        counts = Counter(item["question_id"] for item in decisions)
+        for id_ in batch_ids:
+            by_id[id_]["answer_status"] = "uncertain"
+        for decision in decisions:
+            qid = decision["question_id"]
+            if qid not in batch_ids or counts[qid] != 1:
+                continue
+            question = by_id[qid]
+            status, ids = decision["status"], decision["answer_ids"]
+            if status != "matched":
+                if not ids and status in {"uncertain", "missing", "unreadable"}:
+                    question["answer_status"] = status
+                continue
+            if not ids or len(set(ids)) != len(ids) or not set(ids) <= eligible[qid]:
+                continue
+            matched = [entries[id_] for id_ in ids]
+            if any(entry["unreadable"] or not text(entry["answer"]) for entry in matched):
+                question["answer_status"] = "unreadable"
+                continue
+            pages = sorted({page for entry in matched for page in entry["source_pages"]})
+            kind = matched[0]["answer_kind"]
+            if kind not in KINDS or any(entry["answer_kind"] != kind for entry in matched):
+                continue
+            question.update(
+                answer="\n\n".join(entry["answer"].strip() for entry in matched),
+                answer_status="matched", answer_kind=kind,
+                answer_source_page=pages[0], answer_source_pages=pages,
+            )
+    return failures
+
+
+def classify_methods(questions, ask):
+    by_id = {q["id"]: q for q in questions if q["question_status"] == "readable"}
+    fields = ("id", "question", "stem", "answer", "answer_kind", "evidence_incomplete")
+    response = ask("methods", METHODS, {"questions": [{key: q[key] for key in fields} for q in by_id.values()]})
+    labels = Counter(item["question_id"] for item in response["labels"])
+    for label in response["labels"]:
+        key = label["question_id"]
+        if key in by_id and labels[key] == 1:
+            by_id[key].update(subject=text(label["subject"]), topic=text(label["topic"]))
+    patterns = {}
+    for method in response["methods"]:
+        name, description = text(method["name"]), text(method["description"])
+        steps = [step.strip() for step in method["steps"] if step.strip()]
+        ids = set(method["question_ids"])
+        if not name or not description or not steps or not ids or not ids <= by_id.keys():
+            continue
+        if any(by_id[qid]["evidence_incomplete"] for qid in ids):
+            continue
+        identity = (normalized(name), tuple(normalized(step) for step in steps))
+        if identity in patterns:
+            patterns[identity]["members"].update(ids)
+        else:
+            patterns[identity] = {"name": name, "description": description, "steps": steps, "members": ids}
+    for i, entry in enumerate(patterns.values(), 1):
+        members = sorted(entry.pop("members"))
+        topic = {by_id[id_]["topic"] for id_ in members}
+        entry.update(
+            id=f"L{i}", question_ids=members, frequency=len(members),
+            distinct_paper_count=len({by_id[id_]["paper_id"] for id_ in members}),
+            topic=next(iter(topic)) if len(topic) == 1 else None,
+        )
+        for id_ in members:
+            by_id[id_]["logic_ids"].append(entry["id"])
+            by_id[id_]["classification_status"] = "confirmed"
+    for q in by_id.values():
+        if q["evidence_incomplete"]:
+            q["classification_status"] = "uncertain"
+    return list(patterns.values())
+
+
+def analyse(pairs, stage, ask=ask_claude):
+    warnings, questions, papers, schemes = [], [], [], {}
+    canonical, duplicates, conflicts = deduplicate(pairs)
+
+    def warn(code, message, paper_id=None, question_id=None):
+        warnings.append(dict(code=code, message=message, paper_id=paper_id, question_id=question_id))
+
+    stage("extracting")
+    for pair in pairs:
+        paper = dict(
+            id=pair.id, filename=pair.paper.filename, answer_scheme_filename=pair.scheme.filename if pair.scheme else None,
+            status="failed", duplicate_of=duplicates.get(pair.id), school=None,
+            education_level=None, year=None, subject=None,
+        )
+        papers.append(paper)
+        if pair.id not in canonical:
+            paper["status"] = "duplicate"
+            warn("duplicate_paper", "An identical question paper was excluded from counts.", pair.id)
+            continue
+        parts, metadata = extract(pair.paper, False, ask, lambda a, b: warn(
+            "unreadable_page", f"Question pages {a}–{b} could not be extracted.", pair.id,
+        ))
+        if not parts:
+            warn("unreadable_paper", "No question parts were extracted from this paper.", pair.id)
+            continue
+        paper.update(status="analysed", **{
+            k: agreed_metadata(metadata, k) for k in ("school", "year", "education_level")
+        })
+        records = question_records(parts, pair.id)
+        questions.extend(records)
+        for q in records:
+            if q["evidence_incomplete"]:
+                warn("unreadable_page", "A source page or diagram may be incomplete.", pair.id, q["id"])
+        if pair.id in conflicts:
+            warn("conflicting_schemes", "Identical papers have different answer schemes. Answers were withheld.", pair.id)
+        elif not pair.scheme:
+            warn("missing_scheme", "This paper has no uploaded answer scheme.", pair.id)
+        else:
+            entries, _ = extract(pair.scheme, True, ask, lambda a, b: warn(
+                "unreadable_scheme", f"Answer scheme pages {a}–{b} could not be extracted.", pair.id,
+            ))
+            schemes[pair.id] = entries
+    if not any(q["question_status"] == "readable" for q in questions):
+        raise NoReadablePapers("No readable questions were extracted. Check the PDFs and Claude configuration.")
+
+    stage("matching")
+    for paper_id, entries in schemes.items():
+        if match_answers([q for q in questions if q["paper_id"] == paper_id], entries, ask):
+            warn("matching_unavailable", "Some answers could not be matched.", paper_id)
+
+    stage("classifying")
+    patterns = []
+    try:
+        patterns = classify_methods(questions, ask)
+    except ClaudeError:
+        warn("classification_unavailable", "Subject, topic, and method classification could not finish.")
+
+    for paper in papers:
+        subjects = {q["subject"] for q in questions if q["paper_id"] == paper["id"] and q["subject"]}
+        if len(subjects) == 1:
+            paper["subject"] = next(iter(subjects))
+
+    result = dict(schema_version="1.0", papers=papers, questions=questions, logic_patterns=patterns, warnings=warnings)
+    if not any(w["code"] == "classification_unavailable" for w in warnings):
+        try:
+            result = add_template_groups(result, lambda scope: ask("template_groups", RESPONSE_SCHEMA, scope))
+        except (ClaudeError, TemplateClassificationError):
+            warn("templates_unavailable", "Repeated-template classification could not finish.")
+    stage("aggregating")
+    return result

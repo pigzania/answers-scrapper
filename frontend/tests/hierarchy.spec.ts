@@ -53,7 +53,7 @@ test('subject overview, topics, method, practice and navigation', async ({
   await expect(topic.locator('.method').first()).toBeHidden()
   await topic.locator('summary').click()
   await page.getByLabel('Sort methods').selectOption('Name')
-  await expect(topic.locator('.method h3')).toHaveText([
+  await expect(topic.locator(':scope > .method h3')).toHaveText([
     'Find area between curves',
     'Integrate by parts',
   ])

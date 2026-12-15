@@ -226,7 +226,7 @@
       "question_number": "2",
       "subject": "Mathematics",
       "topic": "Integration",
-      "question": "Find the area bounded by \\(y=x^2+1\\) and \\(y=3x+1\\).",
+      "question": "Find the area enclosed by \\(y=x^2+1\\) and \\(y=3x+1\\).",
       "answer": "Equate to get 0 and 3. \\[\\int_0^3(3x-x^2)\\,dx=\\frac92\\]",
       "marks": 5,
       "answer_kind": "worked_solution",
@@ -781,6 +781,15 @@
       ],
       "frequency": 1,
       "distinct_paper_count": 1
+    }
+  ],
+  "template_groups": [
+    {
+      "id": "demo-template-area",
+      "subject": "Mathematics",
+      "topic": "Integration",
+      "template": "Find the area enclosed by [quadratic] and [line]",
+      "question_ids": ["Q6", "Q7"]
     }
   ],
   "warnings": [

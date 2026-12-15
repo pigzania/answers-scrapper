@@ -1,6 +1,6 @@
 # Ryze Hacks 2026 | Revision by solving method
 
-Draft for joint review · 15 December 2026 · base `72b0a7a` · no implementation approved
+Draft for joint review · 15 December 2026 · local Claude pilot implemented on the integration branch
 
 ## Decisions and scope
 
@@ -36,7 +36,7 @@ Both developers record accept or amend for A–E on the issue. Record any amendm
 
 ## Result v1 candidate
 
-Synthetic complete example for one paper. The enclosing HTTP job carries status separately. All listed keys required. IDs are opaque nonempty strings unique within their collection. Text is plain Unicode with optional inline `\\(...\\)` or display `\\[...\\]` math in JSON. Render unsupported expressions as text. Never render raw HTML.
+Synthetic complete example for one paper. The enclosing HTTP job carries status separately. All listed keys are required except `template_groups`. IDs are opaque nonempty strings unique within their collection. Text is plain Unicode with optional inline `\\(...\\)` or display `\\[...\\]` math in JSON. Render unsupported expressions as text. Never render raw HTML.
 
 ```json
 {
@@ -76,9 +76,10 @@ Synthetic complete example for one paper. The enclosing HTTP job carries status 
 |---|---|
 | Root | `schema_version` literal string “1.0”. Four arrays of objects as shown. Reject unsupported versions with an explicit UI message. |
 | Papers | One row per submission. `id` echoes the client row ID. Filename is a string. Education level and subject are nullable free-text strings, null for mixed or unknown values. School and scheme filename are string or null, year integer or null. Status is `analysed`, `duplicate` or `failed`. Only duplicates have a non-null `duplicate_of` pointing to the canonical paper ID. |
-| Questions | ID, paper reference and original number including part path are strings. Subject, stem, primary topic, question and answer are string or null. Marks are nonnegative integer or null. Pages are one-based PDF start pages or null. Unknown never means zero. |
+| Questions | ID, paper reference and original number including part path are strings. Subject, stem, primary topic, question and answer are string or null. Marks are nonnegative integer or null. Pages are one-based PDF start pages or null. Optional `source_pages`, `stem_source_pages` and `answer_source_pages` retain full page references, and optional `section` distinguishes restarted numbering. Unknown never means zero. |
 | Evidence | `question_status` is `readable` or `unreadable` (null question). `answer_status` is `matched`, `missing`, `unreadable` or `uncertain`. Only matched answers have non-null text. Required `answer_kind` is `worked_solution`, `model_response`, `answer_key` or `rubric` when matched and null otherwise. Preserve source criteria and alternatives verbatim where possible. Never generate a missing answer. Unreadable units require a known locator. Otherwise issue a paper warning. |
 | Methods | `classification_status` is `confirmed`, `uncertain` or `unclassified`. Only confirmed units carry nonempty `logic_ids` (unique string references). Withhold doubtful links and warn. Pattern ID, name and description are strings. Topic is a nullable string for methods spanning topics. Steps are ordered strings. Question IDs are unique strings. Both counts are nonnegative integers. |
+| Templates | Optional `template_groups` uses the [shared schema](../contracts/template-groups.schema.json). Omit the field when classification is unavailable. Return `[]` when it ran and confirmed no groups. Question IDs are unique per group and across groups. Each group contains readable questions in one subject and topic from at least two distinct analysed, nonduplicate papers. Derive question and paper counts separately from membership. A question can also have method links and still counts once in the bank. |
 | Warnings | Each has `code` and safe `message` strings plus nullable string `paper_id` and `question_id`. Examples include `diagram_unavailable`, `duplicate_paper`, `missing_scheme` and `unreadable_page`. No raw provider errors. |
 
 ### Subject inference and method equivalence

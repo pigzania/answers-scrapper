@@ -173,8 +173,8 @@ export function Upload({
       ) : (
         <>
           <p className="note">
-            Live analysis needs a connected server. Files are sent only when you
-            start analysis. The demo uses separate synthetic examples.
+            Starting analysis sends your PDFs to the server and relevant pages
+            to Claude. The demo uses separate synthetic examples.
           </p>
           <div className="actions">
             <button

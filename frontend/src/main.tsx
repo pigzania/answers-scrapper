@@ -262,6 +262,7 @@ type Route = {
   subject: string
   topic: string
   logic: string
+  template: string
   subtopic: string
   filters: Record<string, string>
   query: string
@@ -270,6 +271,7 @@ const initial: Route = {
   subject: '',
   topic: '',
   logic: '',
+  template: '',
   subtopic: '',
   filters: {},
   query: '',
@@ -280,6 +282,11 @@ type Visit = (
   filters?: Record<string, string>,
 ) => void
 const quantity = (n: number) => n + ' question' + (n === 1 ? '' : 's')
+const pageLabel = (pages: number[] | undefined, first?: number | null) => {
+  if (pages && pages.length > 1) return 'pp. ' + pages.join(', ')
+  const page = pages?.[0] ?? first
+  return page ? 'p. ' + page : ''
+}
 const orders = {
   Frequency: 'Frequency · high to low',
   Low: 'Frequency · low to high',
@@ -335,10 +342,12 @@ function compare(order: Order) {
 function Explorer({
   s,
   visit,
+  openTemplate,
   mastered,
 }: {
   s: Summary
   visit: Visit
+  openTemplate: (group: Summary['templates'][number]) => void
   mastered: string[]
 }) {
   const [query, set] = useState('')
@@ -376,10 +385,21 @@ function Explorer({
               .includes(search),
         )
       patterns.sort(compare(order))
+      const templates = s.templates
+        .filter(
+          (group) =>
+            group.topic === topic &&
+            [group.template, group.subject, topic]
+              .join(' ')
+              .toLowerCase()
+              .includes(search),
+        )
+        .sort((a, b) => b.count - a.count || a.template.localeCompare(b.template))
       return {
         topic,
         questions,
         patterns,
+        templates,
         name: topic,
         count: questions.length,
         coverage: unique(questions.map((q) => q.paper_id)).length,
@@ -387,7 +407,10 @@ function Explorer({
     })
     .filter(
       (t) =>
-        !search || t.patterns.length || t.topic.toLowerCase().includes(search),
+        !search ||
+        t.patterns.length ||
+        t.templates.length ||
+        t.topic.toLowerCase().includes(search),
     )
     .sort(compare(topicOrder))
   return (
@@ -410,7 +433,7 @@ function Explorer({
           {quantity(topics.reduce((n, t) => n + t.count, 0))}
         </small>
       </div>
-      {topics.map(({ topic, questions, patterns, coverage }) => (
+      {topics.map(({ topic, questions, patterns, templates, coverage }) => (
         <details open key={topic} className="panel topic">
           <summary>
             <ChevronRight />
@@ -419,6 +442,7 @@ function Explorer({
               {quantity(questions.length)} · {coverage}/{s.papers.length} papers
             </small>
           </summary>
+          {s.hasTemplateData && <h4>Same solving method</h4>}
           {patterns.map((p) => (
             <button
               className="method"
@@ -449,6 +473,34 @@ function Explorer({
           ))}
           {!patterns.length && (
             <p>No matching confirmed methods for this topic.</p>
+          )}
+          {s.hasTemplateData && (
+            <section aria-label="Same template">
+              <h4>Same template</h4>
+              {templates.map((group) => (
+                <button
+                  className="method"
+                  key={group.id}
+                  onClick={() => openTemplate(group)}
+                >
+                  <span className="icon">
+                    <Layers />
+                  </span>
+                  <div>
+                    <h3>{group.template}</h3>
+                    {!s.subject && <small>{group.subject}</small>}
+                  </div>
+                  <div>
+                    <strong>{quantity(group.count)}</strong>
+                    <small>{group.coverage}/{s.papers.length} papers</small>
+                  </div>
+                  <ArrowUpRight />
+                </button>
+              ))}
+              {!templates.length && (
+                <p>No matching confirmed templates for this topic.</p>
+              )}
+            </section>
           )}
           <button className="link" onClick={() => visit(topic)}>
             All questions in {topic} <ArrowRight />
@@ -482,7 +534,7 @@ function Bank({
   completed: string[]
   toggle: (id: string) => void
 }) {
-  const { topic, logic, filters, query, subtopic } = route
+  const { topic, logic, template, filters, query, subtopic } = route
   const inTopic = s.patterns.filter(
     (p) => !topic || p.related.some((q) => topicOf(q) === topic),
   )
@@ -495,6 +547,7 @@ function Bank({
   const selectSub = (v: string) =>
     update({ ...initial, subject: s.subject, topic, subtopic: v })
   const m = available.find((p) => p.id === logic)
+  const templateGroup = s.templates.find((g) => g.id === template)
   const rows = s.all.map((q) => {
     const p = s.papers.find((p) => p.id === q.paper_id)!
     const methods = s.patterns.filter((m) => m.related.includes(q))
@@ -510,6 +563,7 @@ function Bank({
   const scoped = rows.filter(
     ({ q, methods }) =>
       (!topic || topicOf(q) === topic) &&
+      (!template || !!templateGroup?.question_ids.includes(q.id)) &&
       (!subtopic || methods.some((p) => p.guide?.subtopic === subtopic)) &&
       (!logic || methods.some((p) => p.id === logic)),
   )
@@ -551,7 +605,25 @@ function Bank({
             <strong>{m.name}</strong>
           </>
         )}
+        {templateGroup && (
+          <>
+            <ChevronRight />
+            <strong>Same template</strong>
+          </>
+        )}
       </div>
+      {templateGroup && (
+        <article className="panel detail">
+          <div className="line">
+            <span className="badge">Same template</span>
+            <small>
+              {quantity(templateGroup.count)} · {templateGroup.coverage} of{' '}
+              {s.papers.length} papers
+            </small>
+          </div>
+          <h2>{templateGroup.template}</h2>
+        </article>
+      )}
       {m && (
         <article className="panel detail">
           <div className="line">
@@ -595,7 +667,7 @@ function Bank({
         </article>
       )}
       <h3 tabIndex={-1} id="practice">
-        {m ? 'Related questions' : 'Filter questions'}
+        {m || templateGroup ? 'Related questions' : 'Filter questions'}
       </h3>
       <div className="filters">
         <Filter
@@ -664,14 +736,20 @@ function Bank({
         <article className="panel question" key={q.id}>
           <div className="line">
             <small>
-              {subjectOf(q)} · {topicOf(q)} · {p.filename}{' '}
-              {q.source_page && '· p. ' + q.source_page} · Q{q.question_number}
+              {[
+                subjectOf(q), topicOf(q), p.filename, q.section,
+                pageLabel(q.source_pages, q.source_page),
+                q.question_number && 'Q' + q.question_number,
+              ].filter(Boolean).join(' · ')}
             </small>
             <strong>{q.marks ?? '—'} marks</strong>
           </div>
           {q.stem && (
             <p>
               <MathText value={q.stem} />
+              {!!q.stem_source_pages?.length && (
+                <small> · Shared stem {pageLabel(q.stem_source_pages)}</small>
+              )}
             </p>
           )}
           <h3>
@@ -713,9 +791,11 @@ function Bank({
                 <MathText value={q.answer} />
               </p>
               <small>
-                {q.answer_kind?.replaceAll('_', ' ')} ·{' '}
-                {p.answer_scheme_filename}{' '}
-                {q.answer_source_page && '· p. ' + q.answer_source_page}
+                {[
+                  q.answer_kind?.replaceAll('_', ' '),
+                  p.answer_scheme_filename,
+                  pageLabel(q.answer_source_pages, q.answer_source_page),
+                ].filter(Boolean).join(' · ')}
               </small>
             </details>
           ) : (
@@ -819,6 +899,15 @@ function App() {
     go('Question bank')
   }
   const open = (m: Method) => visit('', m.id)
+  const openTemplate = (group: Summary['templates'][number]) => {
+    update({
+      ...initial,
+      subject: route.subject,
+      topic: group.topic,
+      template: group.id,
+    })
+    go('Question bank')
+  }
   const distribution = (group: string, name: string) => {
     if (group === 'Subject') selectSubject(name)
     else if (group === 'Topic') visit(name)
@@ -1027,6 +1116,7 @@ function App() {
                   s={s}
                   key={s.subject}
                   visit={visit}
+                  openTemplate={openTemplate}
                   mastered={mastered}
                 />
               ) : (

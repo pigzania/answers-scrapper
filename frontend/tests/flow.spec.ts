@@ -193,6 +193,7 @@ test('pair, retry after rejection and poll partial result', async ({
               status: 'completed',
               result: {
                 ...data,
+                template_groups: undefined,
                 papers: [
                   { ...data.papers[0], filename: 'student.pdf' },
                   { ...data.papers[1], status: 'failed' },
@@ -223,6 +224,45 @@ test('pair, retry after rejection and poll partial result', async ({
   await page.getByText('Question bank').click()
   await expect(page.locator('.question').first()).toContainText('student.pdf')
   await expect(page.getByText(/1 completed this session/)).toBeVisible()
+})
+
+test('template links isolate variants and preserve the topic question totals', async ({ page }) => {
+  const paperIds = new Set(['P0', 'P3'])
+  await page.route('**/api/v1/analyses', (route) => route.fulfill({
+    status: 202,
+    json: { analysis_id: 'templates', access_token: 'test-token' },
+  }))
+  await page.route('**/analyses/templates', (route) => route.fulfill({
+    json: {
+      status: 'completed',
+      result: {
+        ...data,
+        papers: data.papers.filter((paper) => paperIds.has(paper.id)),
+        questions: data.questions.filter((question) => paperIds.has(question.paper_id)),
+        warnings: [],
+      },
+    },
+  }))
+  await page.getByRole('button', { name: 'Upload papers' }).first().click()
+  await page.getByLabel('Choose papers').setInputFiles([pdf('first.pdf'), pdf('second.pdf')])
+  await page.getByRole('button', { name: 'Start analysis' }).click()
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await page.getByRole('button', { name: 'Logic explorer', exact: true }).click()
+  const integration = page.locator('details.topic').filter({
+    has: page.locator('summary strong').getByText('Integration', { exact: true }),
+  })
+  await expect(integration.locator('summary')).toContainText('3 questions')
+  await expect(integration.getByRole('heading', { name: 'Same solving method' })).toBeVisible()
+  await expect(integration.getByRole('heading', { name: 'Same template' })).toBeVisible()
+  const template = integration.getByRole('button', { name: /Find the area enclosed by/ })
+  await expect(template).toContainText('2 questions')
+  await expect(template).toContainText('2/2 papers')
+  await template.click()
+  await expect(page.locator('.question')).toHaveCount(2)
+  await expect(page.locator('.question').first()).toContainText('Find the area enclosed')
+  await expect(page.locator('.question').last()).toContainText('Find the area enclosed')
+  await page.locator('.crumbs').getByRole('button', { name: 'Integration' }).click()
+  await expect(page.locator('.question')).toHaveCount(3)
 })
 
 test('failed job keeps selection and never invents results', async ({
