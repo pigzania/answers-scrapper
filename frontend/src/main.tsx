@@ -219,6 +219,34 @@ function Steps({ m }: { m: Method }) {
     </ol>
   )
 }
+const frequencyOptions = {
+  all: 'All frequencies',
+  most: 'Most frequent first',
+  least: 'Least frequent first',
+  twice: 'Appears at least twice',
+  five: 'Appears at least 5 times',
+  once: 'Appears only once',
+  unclassified: 'Unclassified questions',
+} as const
+type FrequencyMode = keyof typeof frequencyOptions
+
+function matchesFrequency(mode: FrequencyMode, count: number | null) {
+  switch (mode) {
+    case 'twice': return count !== null && count >= 2
+    case 'five': return count !== null && count >= 5
+    case 'once': return count === 1
+    case 'unclassified': return count === null
+    default: return true
+  }
+}
+
+function compareFrequencies(left: number | null, right: number | null, mode: 'most' | 'least') {
+  if (left === right) return 0
+  if (left === null) return 1
+  if (right === null) return -1
+  return mode === 'most' ? right - left : left - right
+}
+
 type Route = {
   subject: string
   topic: string
@@ -227,6 +255,7 @@ type Route = {
   subtopic: string
   filters: Record<string, string>
   query: string
+  frequency: FrequencyMode
 }
 const initial: Route = {
   subject: '',
@@ -236,11 +265,13 @@ const initial: Route = {
   subtopic: '',
   filters: {},
   query: '',
+  frequency: 'all',
 }
 type Visit = (
   topic: string,
   logic?: string,
   filters?: Record<string, string>,
+  frequency?: FrequencyMode,
 ) => void
 const quantity = (n: number) => n + ' question' + (n === 1 ? '' : 's')
 const pageLabel = (pages: number[] | undefined, first?: number | null) => {
@@ -495,7 +526,7 @@ function Bank({
   completed: string[]
   toggle: (id: string) => void
 }) {
-  const { topic, logic, template, filters, query, subtopic } = route
+  const { topic, logic, template, filters, query, subtopic, frequency } = route
   const inTopic = s.patterns.filter(
     (p) => !topic || p.related.some((q) => topicOf(q) === topic),
   )
@@ -506,7 +537,7 @@ function Bank({
     (p) => !subtopic || p.guide?.subtopic === subtopic,
   )
   const selectSub = (v: string) =>
-    update({ ...initial, subject: s.subject, topic, subtopic: v })
+    update({ ...initial, subject: s.subject, topic, subtopic: v, frequency })
   const m = available.find((p) => p.id === logic)
   const templateGroup = s.templates.find((g) => g.id === template)
   const rows = s.all.map((q) => {
@@ -517,9 +548,10 @@ function Bank({
       years: [String(p.year ?? 'Unknown')],
       schools: [p.school || 'Unknown'],
       levels: [p.education_level || 'Unknown'],
-      marks: [String(q.marks ?? 'Unknown')],
     }
-    return { q, p, methods, tags }
+    // The subject summary orders methods by count before any bank filters apply.
+    const frequencyMethod = logic ? methods.find((m) => m.id === logic) : methods[0]
+    return { q, p, methods, tags, frequencyMethod, count: frequencyMethod?.count ?? null }
   })
   const scoped = rows.filter(
     ({ q, methods }) =>
@@ -528,7 +560,8 @@ function Bank({
       (!logic || methods.some((p) => p.id === logic)),
   )
   const list = scoped.filter(
-    ({ q, tags }) =>
+    ({ q, tags, count }) =>
+      matchesFrequency(frequency, count) &&
       Object.entries(filters).every(([k, v]) => !v || tags[k].includes(v)) &&
       [
         q.question_number,
@@ -537,6 +570,7 @@ function Bank({
         subjectOf(q),
         topicOf(q),
         q.topic,
+        q.marks,
         ...q.logic_ids.map((id) => s.patterns.find((p) => p.id === id)?.name),
         ...Object.values(tags).flat(),
       ]
@@ -544,6 +578,9 @@ function Bank({
         .toLowerCase()
         .includes(query.toLowerCase().trim()),
   )
+  if (frequency === 'most' || frequency === 'least') {
+    list.sort((a, b) => compareFrequencies(a.count, b.count, frequency))
+  }
   return (
     <>
       <div className="crumbs">
@@ -551,7 +588,7 @@ function Bank({
         {topic && (
           <>
             <ChevronRight />
-            <button onClick={() => visit(topic)}>{topic}</button>
+            <button onClick={() => visit(topic, '', {}, frequency)}>{topic}</button>
           </>
         )}
         {subtopic && (
@@ -635,7 +672,7 @@ function Bank({
           name="topics"
           items={s.all.map(topicOf)}
           value={topic}
-          set={(v) => visit(v)}
+          set={(v) => visit(v, '', {}, frequency)}
         />
         {topic && subtopics.length > 0 && (
           <Filter
@@ -649,7 +686,7 @@ function Bank({
           aria-label="patterns"
           value={logic}
           onChange={(e) =>
-            e.target.value ? visit(topic, e.target.value) : selectSub(subtopic)
+            e.target.value ? visit(topic, e.target.value, {}, frequency) : selectSub(subtopic)
           }
         >
           <option value="">All patterns</option>
@@ -676,6 +713,18 @@ function Bank({
             )
           )
         })}
+        <select
+          aria-label="Pattern frequency"
+          title="Solving method occurrences across analysed questions in the selected subject"
+          value={frequency}
+          onChange={(event) =>
+            update({ ...route, frequency: event.target.value as FrequencyMode })
+          }
+        >
+          {Object.entries(frequencyOptions).map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
         <button
           className="link"
           onClick={() => {
@@ -693,7 +742,7 @@ function Bank({
       {!list.length && (
         <p>No questions found. Reset filters or try a different search.</p>
       )}
-      {list.map(({ q, p, methods }) => (
+      {list.map(({ q, p, methods, frequencyMethod }) => (
         <article className="panel question" key={q.id}>
           <div className="line">
             <small>
@@ -716,6 +765,18 @@ function Bank({
           <h3>
             <MathText value={q.question || 'Unreadable question'} />
           </h3>
+          <div className="question-frequency">
+            {frequencyMethod ? (
+              <>
+                <span>{frequencyMethod.name}</span>
+                <span className="badge">
+                  Appears {frequencyMethod.count} {frequencyMethod.count === 1 ? 'time' : 'times'}
+                </span>
+              </>
+            ) : (
+              <span className="badge">Unclassified</span>
+            )}
+          </div>
           {q.question && (
             <textarea
               aria-label={'Attempt ' + q.question_number}
@@ -731,10 +792,11 @@ function Bank({
                 <div key={m.id}>
                   <button
                     className="link"
-                    onClick={() => visit(topicOf(q), m.id)}
+                    onClick={() => visit(topicOf(q), m.id, {}, frequency)}
                   >
                     {m.name} <ArrowUpRight />
                   </button>
+                  <small> · Appears {m.count} {m.count === 1 ? 'time' : 'times'}</small>
                   <Steps m={m} />
                 </div>
               ))}
@@ -889,7 +951,7 @@ function App() {
   const selectSubject = (subject: string) => {
     if (subject !== route.subject) update({ ...initial, subject })
   }
-  const visit: Visit = (topic, logic = '', filters = {}) => {
+  const visit: Visit = (topic, logic = '', filters = {}, frequency = 'all') => {
     const method = s.patterns.find((p) => p.id === logic)
     const topics = unique(method?.related.map(topicOf) ?? [])
     const subtopic = method?.guide?.subtopic || ''
@@ -900,6 +962,7 @@ function App() {
       logic,
       filters,
       subtopic,
+      frequency,
     })
     go('Question bank')
   }

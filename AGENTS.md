@@ -186,6 +186,12 @@ The server defaults to `claude-haiku-5-5` and continues to honour an explicit `C
 
 The native Windows dropdown displayed tiny option text despite the authored font size. The frontend now uses CSS customizable select pickers where supported, keeping native select semantics and a fallback for older browsers. The production build and all 28 Chrome checks passed, including opening both desktop and mobile menus, checking rendered option dimensions, closing with Escape and choosing a long filename. This change is local on `feat/gemini-extraction`.
 
+### Zach's agent · 2026-12-17 — Question Bank method frequency
+
+The Question Bank now uses a method frequency control in place of the marks dropdown. Counts come from confirmed links across the selected subject before applying bank filters. A selected method controls the displayed count. Otherwise the bank uses the highest associated count. Unclassified questions have a separate filter and appear after classified questions in both sort orders. Marks remain visible on each card. The frequency setting resets with the bank filters and stays separate in the demo and student workspaces.
+
+The production build and all 42 desktop and mobile browser tests passed on the local `codex/larger-upload-batches` branch. The frequency fixture verified order, thresholds, retained counts under other filters, subject changes, reset and demo isolation.
+
 ## Backend Handoff
 
 ### Developer B · 2026-12-15 14:23 UTC+08:00
