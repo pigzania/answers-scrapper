@@ -7,11 +7,11 @@ import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
-from time import monotonic
+from time import monotonic, sleep
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -23,23 +23,24 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 
-from .analysis import NoReadablePapers, Pair, Pdf, analyse
+from .analysis import MAX_PDF_PAGES, METHOD_RATE_LIMIT_WAIT, NoReadablePapers, Pair, Pdf, analyse, deduplicate
 from .claude import ClaudeError, ask_claude, configured
-from .gemini_extraction import (
-    GEMINI_TASKS,
-    GeminiConfigurationError,
-    GeminiExtractionTimeout,
-    configured as gemini_configured,
-    gemini_session,
-)
+from .claude_extraction import extract_document
+from .combined_pdf import locate_combined_sections
+from .embeddings import AnalysisVectors, build_vectors
+from .saved_analysis import SavedAnalysis
+from .similarity import CandidateSettings
+from .template_groups import RESPONSE_SCHEMA as TEMPLATE_RESPONSE_SCHEMA, review_candidate_templates
+from .topics import consolidate_topics
 
 LOG = logging.getLogger(__name__)
-MAX_PAPERS = 12
+MAX_PAPERS = 20
 FILE_MIB = 10
-BATCH_MIB = 80
+BATCH_MIB = 200
 FILE_LIMIT = FILE_MIB * 1024**2
 BATCH_LIMIT = BATCH_MIB * 1024**2
-JOB_SECONDS = 600
+SAVED_RESULT_LIMIT = 50 * 1024**2
+PUBLISH_SECONDS = 15
 RESULT_SECONDS = 1800
 MAX_PENDING = 4
 MAX_JOBS = 64
@@ -56,10 +57,6 @@ class Rejected(Exception):
         self.body = error(code, message, paper_id, retryable)
 
 
-class Deadline(Exception):
-    pass
-
-
 class InputPair(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
@@ -68,9 +65,17 @@ class InputPair(BaseModel):
     answers_in_paper: bool = Field(default=False, strict=True)
 
 
+class SimilarityOverrides(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    question_similarity: float | None = Field(default=None, ge=-1, le=1)
+    answer_similarity: float | None = Field(default=None, ge=-1, le=1)
+    max_pairs: int | None = Field(default=None, ge=1, le=1000)
+
+
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     papers: list[InputPair] = Field(min_length=1, max_length=MAX_PAPERS)
+    similarity: SimilarityOverrides = Field(default_factory=SimilarityOverrides)
 
 
 def parse_pdf(name, data, paper_id):
@@ -83,8 +88,8 @@ def parse_pdf(name, data, paper_id):
         pages = len(pdf.pages)
     except (PyPdfError, OSError, ValueError, KeyError, TypeError, RecursionError):
         raise Rejected(422, "corrupt_pdf", "This PDF could not be read.", paper_id) from None
-    if not 1 <= pages <= 50:
-        raise Rejected(422, "page_limit", "Each PDF must contain between 1 and 50 pages.", paper_id)
+    if not 1 <= pages <= MAX_PDF_PAGES:
+        raise Rejected(422, "page_limit", f"Each PDF must contain between 1 and {MAX_PDF_PAGES} pages.", paper_id)
     return Pdf(name, data, pages)
 
 
@@ -93,12 +98,12 @@ async def read_pairs(request):
     length = request.headers.get("content-length", "")
     if not length.isascii() or not length.isdecimal() or len(length) > 12:
         raise Rejected(411, "length_required", "Submit a fixed-length multipart upload.")
-    if int(length) > BATCH_LIMIT + 128 * 1024:
-        raise Rejected(413, "upload_limit", f"Select at most {BATCH_MIB} MiB of PDFs.")
+    if int(length) > BATCH_LIMIT + SAVED_RESULT_LIMIT + 128 * 1024:
+        raise Rejected(413, "upload_limit", f"Select at most {BATCH_MIB} MiB of PDFs and a saved result of up to 50 MiB.")
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise Rejected(415, "upload_type", "Submit paired PDFs as multipart form data.")
     try:
-        async with request.form(max_files=2 * MAX_PAPERS, max_fields=1, max_part_size=16384) as form:
+        async with request.form(max_files=2 * MAX_PAPERS + 1, max_fields=1, max_part_size=16384) as form:
             manifests = form.getlist("manifest")
             if len(manifests) != 1 or not isinstance(manifests[0], str):
                 raise Rejected(400, "invalid_manifest", "A single JSON upload manifest is required.")
@@ -114,10 +119,25 @@ async def read_pairs(request):
                 name for row in manifest.papers for name in (row.paper_field, row.answer_scheme_field)
                 if name is not None
             ]
+            saved_files = form.getlist("base_result")
             if (len(set(ids)) != len(ids) or len(set(names)) != len(names)
-                    or sorted(form.keys()) != sorted(["manifest", *names])
+                    or {"manifest", "base_result"}.intersection(names)
+                    or set(form.keys()) != {"manifest", *names, *(["base_result"] if saved_files else [])}
                     or any(len(form.getlist(name)) != 1 or not isinstance(form[name], UploadFile) for name in names)):
                 raise Rejected(422, "invalid_pairing", "Each paper and optional scheme must reference a unique uploaded PDF.")
+
+            prior = None
+            if saved_files:
+                if len(saved_files) != 1 or not isinstance(saved_files[0], UploadFile):
+                    raise Rejected(400, "invalid_saved_result", "Attach one saved analysis JSON file.")
+                raw = await saved_files[0].read(SAVED_RESULT_LIMIT + 1)
+                if len(raw) > SAVED_RESULT_LIMIT:
+                    raise Rejected(413, "saved_result_limit", "Choose a saved result of up to 50 MiB.")
+                try:
+                    archive = await run_in_threadpool(SavedAnalysis.model_validate_json, raw)
+                    prior = archive.model_dump()
+                except ValidationError:
+                    raise Rejected(400, "invalid_saved_result", "The saved result is invalid or uses an unsupported format.") from None
 
             batch_bytes = 0
 
@@ -141,27 +161,52 @@ async def read_pairs(request):
                 paper = await read_pdf(row.paper_field, row.id)
                 scheme = await read_pdf(row.answer_scheme_field, row.id) if row.answer_scheme_field else None
                 pairs.append(Pair(row.id, paper, paper if row.answers_in_paper else scheme, row.answers_in_paper))
-            return pairs
+            if prior is not None:
+                # Separate the new batch's P1, P2, etc. from IDs already issued in the archive.
+                namespace = secrets.token_hex(8)
+                pairs = [replace(pair, id=f"{namespace}-P{i}") for i, pair in enumerate(pairs, 1)]
+            return pairs, manifest.similarity, prior
     except HTTPException:
         raise Rejected(400, "invalid_upload", "The PDF upload could not be parsed.") from None
     except ValidationError:
-        raise Rejected(400, "invalid_manifest", "Check the paper IDs and pairing fields.") from None
+        raise Rejected(400, "invalid_manifest", "Check the paper IDs, pairing fields and similarity settings.") from None
+
+
+def processing_budgets(pairs, prior=None):
+    canonical, _, conflicts = deduplicate(pairs)
+    question_pages = sum(pair.paper.pages for pair in canonical.values())
+    combined_pages = sum(pair.paper.pages for pair in canonical.values() if pair.answers_in_paper)
+    schemes = [pair.scheme for pair in canonical.values() if pair.scheme and pair.id not in conflicts]
+    scheme_pages = sum(pdf.pages for pdf in schemes)
+    archive_questions = len(prior["questions"]) if prior else 0
+    return {
+        "locating_sections": 60 + 4 * combined_pages if combined_pages else 0,
+        "extracting": 60 + 24 * question_pages,
+        "extracting_schemes": 30 + 24 * scheme_pages,
+        "matching": 30 + 45 * len(schemes) + 2 * scheme_pages,
+        "classifying": 90 + 8 * question_pages,
+        "grouping_topics": 45 + question_pages + archive_questions // 20,
+        "embedding": 45 + 2 * question_pages + archive_questions // 20,
+        "reviewing_templates": 45 + 4 * question_pages + archive_questions // 2,
+    }
 
 
 @dataclass
 class Job:
     id: str
     token: str
-    deadline: float
+    budget_seconds: int
+    deadline: float | None = None
     status: str = "queued"
     stage: str | None = None
     result: dict | None = None
     error: dict | None = None
     expires: float | None = None
+    vectors: AnalysisVectors | None = None
 
 
-def create_app(ask=ask_claude, ready=configured, *,
-               extraction_session=gemini_session, extraction_ready=gemini_configured):
+def create_app(ask=ask_claude, ready=configured):
+    candidate_settings = CandidateSettings.from_environment()
     jobs = {}
     lock = Lock()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analysis")
@@ -173,6 +218,7 @@ def create_app(ask=ask_claude, ready=configured, *,
                 del jobs[key]
             elif stored.expires is not None and stored.expires <= now:
                 stored.result = None
+                stored.vectors = None
 
     async def sweep():
         while True:
@@ -205,58 +251,107 @@ def create_app(ask=ask_claude, ready=configured, *,
         headers = {"Retry-After": "3"} if exc.status == 429 else None
         return JSONResponse({"error": exc.body}, status_code=exc.status, headers=headers)
 
-    def finish(job, *, result=None, failure=None):
+    def finish(job, *, result=None, failure=None, vectors=None):
         job.status = "failed" if failure else "completed"
         job.stage = None
         job.result, job.error = result, failure
+        job.vectors = vectors
         job.expires = monotonic() + RESULT_SECONDS
 
-    def work(job, pairs):
+    def work(job, pairs, settings, budgets, prior):
         nonlocal pending
-
-        def check():
-            remaining = job.deadline - monotonic()
-            if remaining <= 0:
-                raise Deadline()
-            return remaining
-
-        def progress(stage):
-            with lock:
-                check()
-                job.status = "processing"
-                job.stage = stage
-
         try:
-            with extraction_session(budget_seconds=check()) as gemini:
-                def route(task, schema, inputs, document=None):
-                    if task in GEMINI_TASKS:
-                        check()
-                        return gemini.ask(task, schema, inputs, document)
+            with lock:
+                job.deadline = monotonic() + job.budget_seconds
+            stage_deadline = job.deadline
+            extraction_timeouts = []
+
+            def progress(stage):
+                nonlocal stage_deadline
+                now = monotonic()
+                if stage in budgets:
+                    stage_deadline = min(now + budgets[stage], job.deadline - PUBLISH_SECONDS)
+                with lock:
+                    job.status = "processing"
+                    job.stage = stage
+
+            def request_claude(task, schema, inputs, document=None, *, deadline):
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise ClaudeError("Analysis stage ran out of time.", status=408)
+                try:
+                    timeout = min(90, remaining)
                     if document is not None:
-                        raise ValueError("Claude classification expects extracted evidence.")
-                    remaining = job.deadline - monotonic()
-                    # Keep time to aggregate and publish completed batches.
-                    if remaining <= 5:
-                        raise ClaudeError("Classification ran out of time.", status=408)
+                        return ask(task, schema, inputs, document, timeout=timeout)
+                    return ask(task, schema, inputs, timeout=timeout)
+                except ClaudeError as failure:
+                    delay = failure.retry_after if failure.retry_after is not None else 1
+                    if failure.status == 429 and deadline - monotonic() <= delay + 5:
+                        # Stop retrying methods if the stage cannot wait and make another request.
+                        failure.retry_after = max(METHOD_RATE_LIMIT_WAIT + 1, delay)
+                    raise
+
+            def route(task, schema, inputs, document=None):
+                return request_claude(task, schema, inputs, document, deadline=stage_deadline)
+
+            def extract_pdf(pdf, is_scheme, _route, on_failure, *, combined=False, requested=None):
+                # Limit one slow document so later PDFs can still receive requests.
+                target_count = len(requested) if requested is not None else pdf.pages
+                deadline = min(stage_deadline, monotonic() + 30 + 24 * target_count)
+
+                def ask_for_page(task, schema, inputs, document):
                     try:
-                        return ask(task, schema, inputs, timeout=min(90, remaining - 5))
+                        return request_claude(task, schema, inputs, document, deadline=deadline)
                     except ClaudeError as failure:
                         delay = failure.retry_after if failure.retry_after is not None else 1
-                        if failure.status == 429 and job.deadline - monotonic() <= delay + 5:
-                            # Leave this batch pending in the partial result.
-                            failure.retry_after = max(6, delay)
-                        raise
+                        if failure.status != 429 or delay > 15 or deadline - monotonic() <= delay + 5:
+                            raise
+                        sleep(delay)
+                        return request_claude(task, schema, inputs, document, deadline=deadline)
 
-                result = analyse(pairs, progress, ask=route)
+                def timed_out(first, last):
+                    page_range = str(first) if first == last else f"{first}–{last}"
+                    extraction_timeouts.append(error(
+                        "extraction_timeout",
+                        f"{pdf.filename} · Pages {page_range} were not reached before extraction time expired.",
+                    ))
+
+                return extract_document(
+                    pdf, is_scheme, ask_for_page, on_failure, combined=combined,
+                    deadline=deadline, on_timeout=timed_out, requested=requested,
+                )
+
+            result = analyse(
+                pairs, progress, ask=route, review_templates=False, extractor=extract_pdf,
+                prior=prior, combined_planner=locate_combined_sections,
+            )
+            result["warnings"].extend(extraction_timeouts)
+
+            progress("grouping_topics")
+            consolidate_topics(result, route)
+
+            progress("embedding")
+            vectors = build_vectors(
+                result["questions"], result["logic_patterns"],
+                budget_seconds=max(0, stage_deadline - monotonic()),
+            )
+            if vectors.missing_count:
+                result["warnings"].append(error(
+                    "embeddings_incomplete",
+                    f"Similarity vectors could not be prepared for {vectors.missing_count} question or answer records.",
+                ))
+            progress("reviewing_templates")
+            new_questions = None
+            if prior is not None:
+                new_paper_ids = {pair.id for pair in pairs}
+                new_questions = {q["id"] for q in result["questions"] if q["paper_id"] in new_paper_ids}
+            review_candidate_templates(
+                result, vectors, settings,
+                lambda payload: route("template_groups", TEMPLATE_RESPONSE_SCHEMA, payload),
+                deadline=stage_deadline, new_question_ids=new_questions,
+            )
             with lock:
-                check()
-                finish(job, result=result)
-        except (Deadline, GeminiExtractionTimeout):
-            with lock:
-                finish(job, failure=error("analysis_timeout", "Analysis timed out. Try fewer pages.", retryable=True))
-        except GeminiConfigurationError:
-            with lock:
-                finish(job, failure=error("gemini_credentials", "Check the Gemini API key and model on the server."))
+                finish(job, result=result, vectors=vectors)
         except ClaudeError as failure:
             with lock:
                 configuration_error = failure.status in {401, 403, 404}
@@ -278,15 +373,17 @@ def create_app(ask=ask_claude, ready=configured, *,
                 pending -= 1
 
     def check_provider_configuration():
-        if not extraction_ready():
-            raise Rejected(503, "gemini_not_configured", "Configure Gemini on the server to enable PDF extraction.")
         if not ready():
-            raise Rejected(503, "claude_not_configured", "Configure Claude on the server to enable classification.")
+            raise Rejected(503, "claude_not_configured", "Configure Claude on the server to analyse uploaded PDFs.")
 
     @app.get("/api/v1/health")
     def health():
         check_provider_configuration()
         return {"status": "ok"}
+
+    @app.get("/api/v1/similarity-defaults")
+    def similarity_defaults():
+        return asdict(candidate_settings)
 
     @app.post("/api/v1/analyses", status_code=202)
     async def start(request: Request):
@@ -297,20 +394,30 @@ def create_app(ask=ask_claude, ready=configured, *,
                 raise Rejected(429, "queue_full", "The analysis queue is full. Try again shortly.", retryable=True)
             pending += 1
         try:
-            pairs = await read_pairs(request)
+            pairs, overrides, prior = await read_pairs(request)
+            settings = replace(candidate_settings, **overrides.model_dump(exclude_none=True))
+            budgets = processing_budgets(pairs, prior)
+            budget_seconds = sum(budgets.values()) + PUBLISH_SECONDS
             with lock:
                 now = monotonic()
                 prune(now)
                 if len(jobs) >= MAX_JOBS:
                     raise Rejected(429, "queue_full", "The analysis queue is full. Try again shortly.", retryable=True)
-                job = Job(secrets.token_urlsafe(18), secrets.token_urlsafe(32), now + JOB_SECONDS)
+                queue_seconds = sum(
+                    stored.budget_seconds if stored.deadline is None else max(0, stored.deadline - now)
+                    for stored in jobs.values() if stored.expires is None
+                )
+                job = Job(secrets.token_urlsafe(18), secrets.token_urlsafe(32), budget_seconds)
                 jobs[job.id] = job
-            executor.submit(work, job, pairs)
+            executor.submit(work, job, pairs, settings, budgets, prior)
         except BaseException:
             with lock:
                 pending -= 1
             raise
-        return {"analysis_id": job.id, "access_token": job.token, "status": "queued"}
+        return {
+            "analysis_id": job.id, "access_token": job.token, "status": "queued",
+            "poll_timeout_seconds": int(queue_seconds + budget_seconds) + 30,
+        }
 
     @app.get("/api/v1/analyses/{analysis_id}")
     def status(analysis_id: str, request: Request):
@@ -324,8 +431,9 @@ def create_app(ask=ask_claude, ready=configured, *,
             now = monotonic()
             if job.expires is not None and job.expires <= now:
                 job.result = None
+                job.vectors = None
                 raise Rejected(410, "analysis_expired", "Analysis expired. Please submit again.")
-            if job.expires is None and job.deadline <= now:
+            if job.expires is None and job.deadline is not None and job.deadline <= now:
                 return dict(analysis_id=job.id, status="failed", stage=None, result=None,
                             error=error("analysis_timeout", "Analysis timed out. Try fewer pages.", retryable=True))
             return dict(analysis_id=job.id, status=job.status, stage=job.stage, result=job.result, error=job.error)

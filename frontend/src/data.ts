@@ -4,7 +4,7 @@ type Paper = {
   filename: string
   status: string
   school: string | null
-  education_level: string | null
+  education_level?: string | null
   year: number | null
   subject: string | null
   answer_scheme_filename: string | null
@@ -27,6 +27,7 @@ export type Question = {
   stem: string | null
   marks: number | null
   topic: string | null
+  topic_group?: string | null
   subject: string | null
   question: string | null
   source_page: number | null
@@ -81,7 +82,7 @@ export async function loadDemo(): Promise<Result> {
 }
 export const unique = <T>(values: T[]) => Array.from(new Set(values))
 export const subjectOf = (q: Question) => q.subject?.trim() || 'Unknown'
-export const topicOf = (q: Question) => q.topic?.trim() || 'Unclassified'
+export const topicOf = (q: Question) => q.topic_group?.trim() || q.topic?.trim() || 'Unclassified'
 function relatedTemplates(
   data: Result,
   questions: Question[],
@@ -110,8 +111,7 @@ function relatedTemplates(
         (q): q is Question =>
           !!q &&
           !duplicatePapers.has(q.paper_id) &&
-          q.subject?.trim() === group.subject &&
-          q.topic?.trim() === group.topic,
+          q.subject?.trim() === group.subject,
       )
     const coverage = new Set(related.map((q) => q.paper_id)).size
     return related.length === group.question_ids.length && coverage >= 2
@@ -169,9 +169,14 @@ export function summarise(data: Result, subject = '') {
 }
 export type Summary = ReturnType<typeof summarise>
 export type Row = { paper: File; scheme?: File; answersInPaper?: boolean }
-export const MAX_PAPERS = 12
+export type SimilarityOptions = {
+  question_similarity?: number
+  answer_similarity?: number
+  max_pairs?: number
+}
+export const MAX_PAPERS = 20
 export const FILE_MIB = 10
-export const BATCH_MIB = 80
+export const BATCH_MIB = 200
 const MIB = 1024 ** 2
 export async function validate(files: File[], existing: File[]) {
   const seen = [...existing]
@@ -201,6 +206,8 @@ export async function analyse(
   rows: Row[],
   report: (s: string) => void,
   signal: AbortSignal,
+  similarity: SimilarityOptions = {},
+  baseResult: Result | null = null,
 ): Promise<Result> {
   const form = new FormData()
   const papers = rows.map(({ paper, scheme, answersInPaper }, i) => {
@@ -215,7 +222,10 @@ export async function analyse(
       ...(answersInPaper ? { answers_in_paper: true } : {}),
     }
   })
-  form.append('manifest', JSON.stringify({ papers }))
+  form.append('manifest', JSON.stringify({ papers, ...(Object.keys(similarity).length ? { similarity } : {}) }))
+  if (baseResult) {
+    form.append('base_result', new Blob([JSON.stringify(baseResult)], { type: 'application/json' }), 'saved-results.json')
+  }
   const unavailable =
     'Analysis service unavailable. Your selection is still here. Retry later or open the separate demo.'
   async function read(r: Response) {
@@ -229,23 +239,35 @@ export async function analyse(
     await fetch(base, {
       method: 'POST',
       body: form,
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(600000)]),
       redirect: 'error',
     }),
   )
   if (!job.analysis_id || !job.access_token) throw Error(unavailable)
+  const timeoutSeconds = Number.isSafeInteger(job.poll_timeout_seconds) && job.poll_timeout_seconds > 0
+    ? job.poll_timeout_seconds : 610
+  const polling = AbortSignal.any([signal, AbortSignal.timeout(timeoutSeconds * 1000)])
   const url = base + '/' + encodeURIComponent(job.analysis_id)
   let delay = 3000
   report('Queued')
-  while (!signal.aborted) {
-    await new Promise((resolve) => setTimeout(resolve, delay))
-    signal.throwIfAborted()
+  while (!polling.aborted) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        polling.removeEventListener('abort', done)
+        resolve()
+      }
+      const timer = setTimeout(done, delay)
+      polling.addEventListener('abort', done, { once: true })
+    })
+    if (polling.aborted) break
     const r = await fetch(url, {
-      signal,
+      signal: polling,
       headers: { Authorization: 'Bearer ' + job.access_token },
       cache: 'no-store',
       redirect: 'error',
     }).catch(() => null)
+    if (polling.aborted) break
     if (!r || [429, 502, 503, 504].includes(r.status)) {
       const retry = r?.headers.get('Retry-After')
       delay = Math.max(
@@ -279,7 +301,19 @@ export async function analyse(
     }
     if (!['queued', 'processing'].includes(state.status))
       throw Error('Unknown analysis status.')
-    report(state.stage || state.status)
+    const stages: Record<string, string> = {
+      locating_sections: 'Separating questions and answer sheets',
+      extracting: 'Extracting question papers',
+      extracting_schemes: 'Extracting answer sheets',
+      matching: 'Matching answers',
+      classifying: 'Classifying questions',
+      grouping_topics: 'Grouping topics',
+      aggregating: 'Preparing results',
+      embedding: 'Preparing similarity vectors',
+      reviewing_templates: 'Checking repeated questions',
+    }
+    report(stages[state.stage] ?? 'Queued')
   }
-  throw Error('Stopped')
+  signal.throwIfAborted()
+  throw Error('Stopped waiting for analysis. The server may still be processing the upload.')
 }

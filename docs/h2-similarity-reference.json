@@ -1,0 +1,106 @@
+{
+  "papers": [
+    {
+      "id": "sajc",
+      "paper": "2025/SAJC/SAJC_9758_2025_Prelim_P2.pdf",
+      "scheme": "2025/SAJC/SAJC_9758_2025_Prelim_P2_Solutions.pdf"
+    },
+    {
+      "id": "njc",
+      "paper": "2025/NJC/NJC_9758_2025_Prelim_P2.pdf",
+      "scheme": "2025/NJC/NJC_9758_2025_Prelim_P2_Solutions.pdf"
+    },
+    {
+      "id": "asrjc",
+      "paper": "2025/ASRJC/ASRJC Prelims 2025 H2 Math P2 Questions.pdf",
+      "scheme": "2025/ASRJC/ASRJC Prelims 2025 H2 Math P2 Solutions.pdf"
+    }
+  ],
+  "pairs": [
+    {
+      "id": "scatter-labelled-axes",
+      "label": "same_template",
+      "left": {
+        "paper": "sajc",
+        "number": "9(ii)",
+        "page": 6,
+        "scheme_page": 14
+      },
+      "right": {
+        "paper": "asrjc",
+        "number": "8(a)",
+        "page": 4,
+        "scheme_page": 12
+      },
+      "reason": "Both ask for a labelled scatter plot from a supplied bivariate table."
+    },
+    {
+      "id": "scatter-new-context",
+      "label": "same_template",
+      "left": {
+        "paper": "sajc",
+        "number": "9(ii)",
+        "page": 6,
+        "scheme_page": 14
+      },
+      "right": {
+        "paper": "njc",
+        "number": "8(i)",
+        "page": 5,
+        "scheme_page": 14
+      },
+      "reason": "Both plot supplied pairs; the NJC scheme also uses labelled variables on the plot."
+    },
+    {
+      "id": "choose-model-from-trend",
+      "label": "same_method",
+      "left": {
+        "paper": "njc",
+        "number": "8(ii)",
+        "page": 5,
+        "scheme_page": 14
+      },
+      "right": {
+        "paper": "asrjc",
+        "number": "8(c)",
+        "page": 4,
+        "scheme_page": 13
+      },
+      "reason": "Both compare the observed trend with model shapes, with different model choices and wording."
+    },
+    {
+      "id": "choose-versus-plot",
+      "label": "different",
+      "left": {
+        "paper": "njc",
+        "number": "8(ii)",
+        "page": 5,
+        "scheme_page": 14
+      },
+      "right": {
+        "paper": "sajc",
+        "number": "9(ii)",
+        "page": 6,
+        "scheme_page": 14
+      },
+      "reason": "One selects a model from a plot; the other constructs the plot."
+    },
+    {
+      "id": "fit-versus-coefficient",
+      "label": "different",
+      "left": {
+        "paper": "njc",
+        "number": "8(iii)",
+        "page": 5,
+        "scheme_page": 14
+      },
+      "right": {
+        "paper": "asrjc",
+        "number": "8(d)",
+        "page": 4,
+        "scheme_page": 13
+      },
+      "reason": "The NJC question requires both a fitted equation and a correlation coefficient, while ASRJC asks for the coefficient alone."
+    }
+  ]
+}

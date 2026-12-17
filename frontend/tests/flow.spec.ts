@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
 import data from '../src/demo.json' with { type: 'json' }
 const pdf = (name: string) => ({
@@ -39,7 +40,6 @@ test('empty workspace loads no examples until explicit demo and exit restores ze
         '0',
         '0',
         '0',
-        '0',
       ])
   }
   expect(requests.some((url) => url.includes('/demo-'))).toBe(false)
@@ -49,7 +49,7 @@ test('empty workspace loads no examples until explicit demo and exit restores ze
   await page.getByText('Question bank').click()
   await expect(page.locator('.question')).toHaveCount(data.questions.length)
   await page.getByRole('button', { name: 'Exit Demo' }).click()
-  await expect(page.locator('.metric strong')).toHaveText(['0', '0', '0', '0'])
+  await expect(page.locator('.metric strong')).toHaveText(['0', '0', '0'])
   await expect(page.locator('.demo-banner')).toHaveCount(0)
   await page.getByText('Question bank').click()
   await expect(page.getByText('No questions yet')).toBeVisible()
@@ -58,13 +58,12 @@ test('ranking, practice, maths and mastery', async ({ page }, info) => {
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: 'test-results/' + info.project.name + '.png' })
   await page.getByRole('button', { name: 'Explore demo' }).click()
-  await expect(page.locator('.metric strong')).toHaveCount(4)
+  await expect(page.locator('.metric strong')).toHaveCount(3)
   const values = await page.locator('.metric strong').allTextContents()
   expect(values.map(Number)).toEqual([
     data.papers.length,
     data.questions.length,
     data.logic_patterns.length,
-    data.questions.reduce((n, q) => n + q.marks, 0),
   ])
   for (const m of [...data.logic_patterns]
     .sort((a, b) => b.frequency - a.frequency)
@@ -156,9 +155,69 @@ test('invalid, duplicate, drag drop and removal', async ({ page }) => {
     page.getByRole('button', { name: 'Start analysis' }),
   ).toBeDisabled()
 })
+test('remembers slider settings and sends the chosen overrides', async ({ page }) => {
+  await page.route('**/api/v1/similarity-defaults', (route) => route.fulfill({
+    json: { question_similarity: 0.73, answer_similarity: 0.61, max_pairs: 80 },
+  }))
+  await page.evaluate(() => localStorage.setItem('answers-scrapper.similarity.v1', JSON.stringify({
+    question_similarity: '0.10', max_pairs: '80',
+  })))
+  await page.reload()
+  await page.getByRole('button', { name: 'Upload papers' }).first().click()
+  await page.getByText('Similarity settings', { exact: true }).click()
+  const question = page.getByRole('slider', { name: 'Question similarity cutoff' })
+  const answer = page.getByRole('slider', { name: 'Answer similarity cutoff' })
+  const pairLimit = page.getByRole('slider', { name: 'Optional total pair limit' })
+  await expect(question).toHaveValue('0.2')
+  await expect(pairLimit).toHaveValue('20')
+  for (const cutoff of [question, answer]) {
+    await expect(cutoff).toHaveAttribute('min', '0.2')
+    await expect(cutoff).toHaveAttribute('max', '1')
+  }
+  await expect(pairLimit).toHaveAttribute('min', '2')
+  await expect(pairLimit).toHaveAttribute('max', '20')
+  await page.getByRole('button', { name: 'Reset to server defaults' }).click()
+  await expect(question).toHaveValue('0.73')
+  await expect(answer).toHaveValue('0.61')
+  await expect(pairLimit).toHaveAttribute('aria-valuetext', '80 pairs (default)')
+  await expect(pairLimit).toBeDisabled()
+  await question.press('ArrowRight')
+  await page.getByRole('checkbox', { name: 'Set a custom pair limit' }).check()
+  await pairLimit.press('Home')
+  for (let i = 0; i < 6; i++) await pairLimit.press('ArrowRight')
+
+  await page.reload()
+  const settings = page.getByText('Similarity settings', { exact: true })
+  if (!(await settings.isVisible())) {
+    await page.getByRole('button', { name: 'Upload papers' }).first().click()
+  }
+  await settings.click()
+  await expect(question).toHaveValue('0.74')
+  await expect(pairLimit).toHaveValue('8')
+  await expect(answer).toHaveValue('0.61')
+
+  await page.getByLabel('Choose papers').setInputFiles(pdf('test.pdf'))
+  await page.route('**/api/v1/analyses', async (route) => {
+    const request = route.request()
+    const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData()
+    const manifest = JSON.parse(String(form.get('manifest')))
+    expect(manifest.similarity).toEqual({ question_similarity: 0.74, max_pairs: 8 })
+    await route.fulfill({ status: 503, json: { error: { message: 'Upload inspected' } } })
+  })
+  await page.getByRole('button', { name: 'Start analysis' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Upload inspected')
+  await page.getByRole('button', { name: 'Reset to server defaults' }).click()
+  await expect(question).toHaveValue('0.73')
+  await expect(pairLimit).toHaveValue('20')
+  await expect(pairLimit).toBeDisabled()
+  await expect(pairLimit).toHaveAttribute('aria-valuetext', '80 pairs (default)')
+})
+
 test('larger batches immediately prompt for each sheet and submit explicit pairs', async ({ page }) => {
   await page.getByRole('button', { name: 'Upload papers' }).first().click()
-  const papers = Array.from({length: 12}, (_, i) => `paper-${i}.pdf`)
+  const papers = Array.from({length: 20}, (_, i) => `paper-${i}.pdf`)
   const picker = page.getByLabel('Choose papers')
   await picker.setInputFiles(papers.slice(0, 1).map(pdf))
   await expect(page.getByLabel('Scheme for paper-0.pdf')).toBeFocused()
@@ -167,20 +226,20 @@ test('larger batches immediately prompt for each sheet and submit explicit pairs
 
   await picker.setInputFiles(papers.slice(1).map(pdf))
   await expect(page.getByLabel('Scheme for paper-1.pdf')).toBeFocused()
-  await expect(page.locator('.upload-pair')).toHaveCount(12)
+  await expect(page.locator('.upload-pair')).toHaveCount(20)
   await picker.setInputFiles(pdf('extra.pdf'))
-  await expect(page.getByRole('alert')).toContainText('up to 12')
-  for (let i = 11; i > 0; i--) {
+  await expect(page.getByRole('alert')).toContainText('up to 20')
+  for (let i = 19; i > 0; i--) {
     await page.getByLabel('Scheme for ' + papers[i], { exact: true }).setInputFiles(pdf(`key-${i}.pdf`))
   }
-  await expect(page.getByText('12 of 12 papers added · 12 with an answer sheet')).toBeVisible()
+  await expect(page.getByText('20 of 20 papers added · 20 with an answer sheet')).toBeVisible()
   await page.route('**/api/v1/analyses', async (route) => {
     const request = route.request()
     const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
       headers: { 'Content-Type': request.headers()['content-type'] },
     }).formData()
     const manifest = JSON.parse(String(form.get('manifest')))
-    expect(manifest.papers).toHaveLength(12)
+    expect(manifest.papers).toHaveLength(20)
     for (const [i, pair] of manifest.papers.entries()) {
       expect((form.get(pair.paper_field) as File).name).toBe(papers[i])
       expect((form.get(pair.answer_scheme_field) as File).name).toBe(`key-${i}.pdf`)
@@ -201,7 +260,7 @@ test('combined uploads send one file and a mismatched sheet is flagged in result
   await expect(page.getByLabel('Scheme for combined.pdf')).toBeAttached()
   await combined.check()
   await page.getByLabel('Scheme for paper.pdf').setInputFiles(pdf('wrong-key.pdf'))
-  await expect(page.getByText('2 of 12 papers added · 2 with an answer sheet')).toBeVisible()
+  await expect(page.getByText('2 of 20 papers added · 2 with an answer sheet')).toBeVisible()
 
   await page.route('**/api/v1/analyses', async (route) => {
     const request = route.request()
@@ -239,7 +298,13 @@ test('combined uploads send one file and a mismatched sheet is flagged in result
     },
   }))
   await page.getByRole('button', { name: 'Start analysis' }).click()
-  const warning = page.getByRole('alert')
+  const warning = page.locator('details.result-warnings')
+  const warningsToggle = warning.getByText('Analysis warnings', { exact: true })
+  const sheetWarning = warning.getByText('Review your answer sheets', { exact: true })
+  await expect(warningsToggle).toBeVisible()
+  await expect(sheetWarning).toBeHidden()
+  await warningsToggle.click()
+  await expect(sheetWarning).toBeVisible()
   await expect(warning).toContainText('paper.pdf / wrong-key.pdf')
   await expect(warning).toContainText('answers were withheld')
   await page.getByRole('button', { name: 'Question bank' }).click()
@@ -300,9 +365,15 @@ test('pair, retry after rejection and poll partial result', async ({
   await page.getByRole('button', { name: 'Start analysis' }).click()
   await expect(page.getByRole('alert')).toContainText('Encrypted')
   await page.getByRole('button', { name: 'Start analysis' }).click()
-  await expect(page.getByRole('status')).toContainText('matching')
+  await expect(page.getByRole('status')).toContainText('Matching answers')
+  const warningsToggle = page.locator('.result-warnings summary')
+  await expect(warningsToggle).toBeVisible()
+  await expect(page.getByText('Unreadable page')).toBeHidden()
+  await warningsToggle.press('Enter')
   await expect(page.getByText('Unreadable page')).toBeVisible()
-  await expect(page.locator('.warning')).toContainText('1 of 2')
+  await expect(page.locator('.result-warnings')).toContainText('1 of 2')
+  await warningsToggle.click()
+  await expect(page.getByText('Unreadable page')).toBeHidden()
   await expect(page.locator('.metric strong').first()).toHaveText('1')
   await page.getByText('Question bank').click()
   await page.getByText('Mark complete').first().click()
@@ -318,6 +389,30 @@ test('pair, retry after rejection and poll partial result', async ({
   await page.getByText('Question bank').click()
   await expect(page.locator('.question').first()).toContainText('student.pdf')
   await expect(page.getByText(/1 completed this session/)).toBeVisible()
+})
+
+test('large uploads keep polling beyond ten minutes', async ({ page }) => {
+  await page.clock.install()
+  await page.route('**/api/v1/analyses', (route) => route.fulfill({
+    status: 202,
+    json: { analysis_id: 'large', access_token: 'test-token', poll_timeout_seconds: 1200 },
+  }))
+  let completed = false
+  await page.route('**/analyses/large', (route) => route.fulfill({
+    json: completed
+      ? { status: 'completed', result: data }
+      : { status: 'processing', stage: 'extracting_schemes' },
+  }))
+  await page.getByRole('button', { name: 'Upload papers' }).first().click()
+  await page.getByLabel('Choose papers').setInputFiles(pdf('large.pdf'))
+  await page.getByRole('button', { name: 'Start analysis' }).click()
+  await expect(page.getByRole('status')).toContainText('Queued')
+  await page.clock.fastForward(4000)
+  await expect(page.getByRole('status')).toContainText('Extracting answer sheets')
+  completed = true
+  await page.clock.fastForward(620000)
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await expect(page.locator('.metric strong').first()).toHaveText(String(data.papers.length))
 })
 
 test('template links isolate variants and preserve the topic question totals', async ({ page }) => {
@@ -357,6 +452,136 @@ test('template links isolate variants and preserve the topic question totals', a
   await expect(page.locator('.question').last()).toContainText('Find the area enclosed')
   await page.locator('.crumbs').getByRole('button', { name: 'Integration' }).click()
   await expect(page.locator('.question')).toHaveCount(3)
+})
+
+test('downloads a completed analysis and reopens it after refresh', async ({ page }) => {
+  const result = {
+    ...data,
+    questions: data.questions.map((q) => ({ ...q, answer_source_pages: [12, 13] })),
+    warnings: [{ code: 'unreadable_scheme', message: 'An answer page needs review.', paper_id: 'P0' }],
+  }
+  let analysisRequests = 0
+  page.on('request', (request) => {
+    if (request.url().includes('/api/v1/analyses')) analysisRequests++
+  })
+  await page.route('**/api/v1/analyses', (route) => route.fulfill({
+    status: 202,
+    json: { analysis_id: 'archive', access_token: 'secret-test-token' },
+  }))
+  await page.route('**/analyses/archive', (route) => route.fulfill({
+    json: { status: 'completed', result: { ...result, access_token: 'secret-test-token' } },
+  }))
+  await page.getByRole('button', { name: 'Upload papers' }).first().click()
+  await page.getByLabel('Choose papers').setInputFiles(pdf('archive.pdf'))
+  await page.getByRole('button', { name: 'Start analysis' }).click()
+  const downloadEvent = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download results' }).click()
+  const download = await downloadEvent
+  expect(download.suggestedFilename()).toMatch(/^method-results-.*\.json$/)
+  const file = await download.path()
+  expect(JSON.parse(await readFile(file, 'utf-8'))).toEqual(result)
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Download results' })).toHaveCount(0)
+  const previousRequests = analysisRequests
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Open saved results' }).click()
+  await (await chooser).setFiles(file)
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await page.getByText('Analysis warnings', { exact: true }).click()
+  await expect(page.getByText('An answer page needs review.')).toBeVisible()
+  await expect(page.locator('.metric strong').first()).toHaveText(String(result.papers.length))
+
+  await page.getByRole('button', { name: 'Question bank' }).click()
+  const answer = page.getByText('Reveal answer', { exact: true }).first()
+  await answer.click()
+  await expect(page.getByText(/pp\. 12, 13/).first()).toBeVisible()
+  expect(analysisRequests).toBe(previousRequests)
+})
+
+test('opens a saved API response and keeps the current result after an invalid file', async ({ page }) => {
+  const input = page.getByLabel('Saved results file')
+  await input.setInputFiles({
+    name: 'response.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ status: 'completed', result: data })),
+  })
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await input.setInputFiles({
+    name: 'broken.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...data, questions: [{ subject: {} }] })),
+  })
+  await expect(page.getByRole('alert')).toContainText('invalid analysis data')
+  await expect(page.locator('.metric strong').first()).toHaveText(String(data.papers.length))
+  await expect(page.getByRole('button', { name: 'Download results' })).toBeVisible()
+})
+
+test('appends new PDFs to an opened result and displays cross-topic template groups', async ({ page }) => {
+  const previousPaper = data.papers[0]
+  const nextPaper = data.papers[3]
+  const previous = data.questions.find((q) => q.paper_id === previousPaper.id)!
+  const next = data.questions.find((q) => q.paper_id === nextPaper.id)!
+  const archive = { ...data, papers: [previousPaper], questions: [previous], logic_patterns: [], warnings: [], template_groups: [] }
+  const combined = {
+    ...archive,
+    papers: [previousPaper, nextPaper],
+    questions: [previous, { ...next, topic: 'Alternate topic label' }],
+    template_groups: [{
+      id: 'cross-batch', subject: previous.subject, topic: previous.topic,
+      template: 'Template across exam years', question_ids: [previous.id, next.id],
+    }],
+  }
+  await page.route('**/api/v1/analyses', (route) => {
+    const body = route.request().postDataBuffer()!.toString()
+    expect(body).toContain('name="base_result"; filename="saved-results.json"')
+    expect(body).toContain(previousPaper.filename)
+    expect(body).toContain('filename="2024.pdf"')
+    return route.fulfill({ status: 202, json: { analysis_id: 'append', access_token: 'test' } })
+  })
+  await page.route('**/analyses/append', (route) => route.fulfill({
+    json: { status: 'completed', result: combined },
+  }))
+  await page.getByLabel('Saved results file').setInputFiles({
+    name: '2025.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(archive)),
+  })
+  await page.getByRole('button', { name: 'Add papers to these results' }).click()
+  await page.getByLabel('Choose papers').setInputFiles(pdf('2024.pdf'))
+  await page.getByRole('button', { name: 'Analyse and combine batches' }).click()
+  await expect(page.locator('.metric strong').first()).toHaveText('2')
+  await page.getByRole('button', { name: 'Logic explorer' }).click()
+  await page.getByText('Template across exam years', { exact: true }).click()
+  await expect(page.locator('.question')).toHaveCount(2)
+})
+
+test('older saved results use concise topics and retain searchable details', async ({ page }) => {
+  const paper = data.papers[0]
+  const q = data.questions.find((question) => question.paper_id === paper.id)!
+  const result = {
+    ...data,
+    papers: [paper],
+    logic_patterns: [],
+    template_groups: [],
+    warnings: [],
+    questions: [
+      { ...q, id: 'Q1', subject: 'Biology', topic: 'Viral replication' },
+      { ...q, id: 'Q2', subject: 'Biology', topic: 'Viral replication and release' },
+      { ...q, id: 'Q3', topic: 'Complex numbers: Argand diagrams' },
+      { ...q, id: 'Q4', topic: 'Complex numbers: roots of polynomials' },
+    ],
+  }
+  await page.getByLabel('Saved results file').setInputFiles({
+    name: 'detailed-topics.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(result)),
+  })
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+  await page.getByRole('button', { name: 'Question bank' }).click()
+  const topicPicker = page.getByLabel('topics', { exact: true })
+  await expect(topicPicker.locator('option')).toHaveText(['All topics', 'Complex numbers', 'Viral replication'])
+  await topicPicker.selectOption({ label: 'Viral replication' })
+  await expect(page.locator('.question')).toHaveCount(2)
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('release')
+  await expect(page.locator('.question')).toHaveCount(1)
 })
 
 test('failed job keeps selection and never invents results', async ({

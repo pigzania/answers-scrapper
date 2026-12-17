@@ -8,21 +8,70 @@ import {
   BATCH_MIB,
   type Row,
   type Result,
+  type SimilarityOptions,
 } from './data'
 
 type PairRow = Row & { key: number }
 
+const similarityFields = [
+  { key: 'question_similarity', label: 'Question similarity cutoff', min: 0.20, max: 1, step: 0.01 },
+  { key: 'answer_similarity', label: 'Answer similarity cutoff', min: 0.20, max: 1, step: 0.01 },
+  { key: 'max_pairs', label: 'Optional total pair limit', min: 2, max: 20, step: 1 },
+] as const
+
+const similarityStorageKey = 'answers-scrapper.similarity.v1'
+type SimilarityDraft = Partial<Record<(typeof similarityFields)[number]['key'], string>>
+type SimilarityDefaults = Required<Omit<SimilarityOptions, 'max_pairs'>> & { max_pairs: number | null }
+
+function loadSimilarity(): SimilarityDraft {
+  try {
+    const saved = JSON.parse(localStorage.getItem(similarityStorageKey) ?? '{}')
+    const draft: SimilarityDraft = {}
+    for (const { key, min, max, step } of similarityFields) {
+      const entry = saved?.[key]
+      if (typeof entry !== 'string' || !entry.trim()) continue
+      const stored = Number(entry)
+      if (!Number.isFinite(stored)) continue
+      const clamped = Math.min(max, Math.max(min, stored))
+      draft[key] = String(step === 1 ? Math.round(clamped) : clamped)
+    }
+    return draft
+  } catch {
+    return {}
+  }
+}
+
+function readSimilarity(draft: SimilarityDraft): SimilarityOptions {
+  const options: SimilarityOptions = {}
+  for (const { key, label, min, max, step } of similarityFields) {
+    const entry = draft[key]
+    if (!entry) continue
+    const value = Number(entry)
+    if (!Number.isFinite(value) || value < min || value > max || (step === 1 && !Number.isInteger(value))) {
+      throw Error(label + ' must be ' + (step === 1 ? 'a whole number' : 'a number') + ' from ' + min + ' to ' + max + '.')
+    }
+    options[key] = value
+  }
+  return options
+}
+
 export function Upload({
   done,
   preview,
+  onAnalysisRunning,
+  baseResult,
 }: {
   done: (r: Result) => void
   preview: () => void
+  onAnalysisRunning: (running: boolean) => void
+  baseResult: Result | null
 }) {
   const [rows, setRows] = useState<PairRow[]>([])
   const [error, setError] = useState('')
   const [stage, setStage] = useState('')
   const [checking, check] = useState(false)
+  const [similarity, setSimilarity] = useState(loadSimilarity)
+  const [similarityDefaults, setSimilarityDefaults] = useState<SimilarityDefaults | null>(null)
   const controller = useRef<AbortController | null>(null)
   const nextKey = useRef(0)
   const focusScheme = useRef<number | null>(null)
@@ -118,29 +167,49 @@ export function Upload({
       </div>
     )
   }
+  function saveSimilarity(next: SimilarityDraft) {
+    setSimilarity(next)
+    try {
+      localStorage.setItem(similarityStorageKey, JSON.stringify(next))
+    } catch {
+      // Keep the settings usable when browser storage is unavailable.
+    }
+  }
+
   async function start() {
     setError('')
+    onAnalysisRunning(true)
     const c = new AbortController()
     controller.current = c
-    const timeout = setTimeout(() => c.abort('Analysis timed out.'), 610000)
     try {
-      done(await analyse(rows, setStage, c.signal))
+      const result = await analyse(rows, setStage, c.signal, readSimilarity(similarity), baseResult)
+      setRows([])
+      done(result)
     } catch (e) {
       setError(
         c.signal.aborted
           ? String(c.signal.reason)
           : e instanceof TypeError
             ? 'Connection failed. Check your network and try again.'
-            : (e as Error).message,
+            : e instanceof DOMException && e.name === 'TimeoutError'
+              ? 'The upload timed out. Check your connection and try again.'
+              : (e as Error).message,
       )
     } finally {
-      clearTimeout(timeout)
       setStage('')
+      onAnalysisRunning(false)
     }
   }
   return (
     <section className="upload wrap">
-      <h1>Upload papers</h1>
+      <h1>{baseResult ? 'Add papers to these results' : 'Upload papers'}</h1>
+      {baseResult && (
+        <p>
+          Add new PDFs to the saved question bank, which has{' '}
+          {baseResult.papers.filter((paper) => paper.status === 'analysed').length} analysed papers.
+          Claude reviews likely matches between batches using the saved question and answer text.
+        </p>
+      )}
       <p>
         Add question papers, then attach a separate answer sheet or indicate
         that the same PDF contains the answers.
@@ -166,10 +235,85 @@ export function Upload({
           <small>Drop PDFs here or browse files</small>
           <small>
             Up to {MAX_PAPERS} papers and {MAX_PAPERS} answer sheets ·{' '}
-            {FILE_MIB} MiB and 50 pages per PDF · {BATCH_MIB} MiB total
+            {FILE_MIB} MiB and 100 pages per PDF · {BATCH_MIB} MiB total
           </small>
           {input()}
         </label>
+        <details
+          className="similarity-settings pair"
+          onToggle={(event) => {
+            if (event.currentTarget.open && !similarityDefaults) {
+              fetch('/api/v1/similarity-defaults')
+                .then(async (response) => {
+                  if (response.ok) setSimilarityDefaults(await response.json())
+                })
+                .catch(() => {
+                  // Leaving a slider untouched still uses the server default.
+                })
+            }
+          }}
+        >
+          <summary>Similarity settings</summary>
+          <p>Lower cutoffs send more candidate groups to Claude for review.</p>
+          <div className="similarity-fields">
+            {similarityFields.map(({ key, label, min, max, step }) => {
+              const pairLimit = key === 'max_pairs'
+              const override = similarity[key]
+              const defaultValue = similarityDefaults?.[key]
+              const initial = Math.min(max, Math.max(min, defaultValue ?? (pairLimit ? max : 0.50)))
+              const value = override ?? initial
+              const selected = override ? Number(override) : defaultValue
+              const readout = selected === undefined ? 'Server default'
+                : selected === null ? 'No limit'
+                  : pairLimit ? selected + (selected === 1 ? ' pair' : ' pairs')
+                    : String(selected)
+              const description = !override && selected !== undefined ? readout + ' (default)' : readout
+              return (
+                <div key={key} className="similarity-slider">
+                  <div className="similarity-slider-label">
+                    <label htmlFor={key}>{label}</label>
+                    <span aria-hidden="true">{description}</span>
+                  </div>
+                  <input
+                    id={key}
+                    type="range"
+                    min={min}
+                    max={max}
+                    step={step}
+                    value={value}
+                    disabled={pairLimit && !override}
+                    aria-valuetext={description}
+                    onChange={(event) =>
+                      saveSimilarity({ ...similarity, [key]: event.currentTarget.value })
+                    }
+                  />
+                  <div className="similarity-slider-ends" aria-hidden="true">
+                    <span>{pairLimit ? '2 pairs' : 'Looser'}</span>
+                    <span>{pairLimit ? '20 pairs' : 'Stricter'}</span>
+                  </div>
+                  {pairLimit && (
+                    <label className="similarity-slider-toggle">
+                      <input
+                        type="checkbox"
+                        checked={!!override}
+                        onChange={(event) => {
+                          const next = { ...similarity }
+                          if (event.currentTarget.checked) next[key] = String(initial)
+                          else delete next[key]
+                          saveSimilarity(next)
+                        }}
+                      />
+                      Set a custom pair limit
+                    </label>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          <button className="secondary" type="button" onClick={() => saveSimilarity({})}>
+            Reset to server defaults
+          </button>
+        </details>
         {rows.length > 0 && (
           <p className="upload-count" aria-live="polite">
             {rows.length} of {MAX_PAPERS} papers added · {paired} with an answer
@@ -238,9 +382,7 @@ export function Upload({
       {stage ? (
         <div role="status" className="pair">
           <b className="stage">{stage}</b>
-          <p>
-            Upload → Queue → Extraction → Matching → Classification → Summary
-          </p>
+          <p>Large batches can take longer because each PDF page is checked individually.</p>
           <button
             className="secondary"
             onClick={() =>
@@ -255,8 +397,8 @@ export function Upload({
       ) : (
         <>
           <p className="note">
-            Starting analysis sends PDF pages to Gemini for extraction and
-            extracted question and answer evidence to Claude for classification.
+            Starting analysis sends PDF pages to Claude for extraction and
+            answer matching, classification and repeated-question review. Similarity vectors are generated locally.
             The demo uses separate synthetic examples.
           </p>
           <div className="actions">
@@ -265,7 +407,7 @@ export function Upload({
               disabled={!rows.length || checking}
               onClick={start}
             >
-              Start analysis <ArrowRight />
+              {baseResult ? 'Analyse and combine batches' : 'Start analysis'} <ArrowRight />
             </button>
             <button className="secondary" onClick={preview}>
               Explore demo

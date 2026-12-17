@@ -264,7 +264,7 @@ h3 {
   margin: 22px 0;
 }
 .metrics {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .metric {
   display: flex;
@@ -293,10 +293,6 @@ h3 {
 .metric:nth-child(3) svg {
   color: #8150d3;
   background: #f1eaff;
-}
-.metric:last-child svg {
-  color: #a65906;
-  background: #fff1d7;
 }
 small,
 .note {
@@ -688,16 +684,92 @@ input[type='file'] {
 .upload-pair .attach:focus-within {
   background: #dce6ff;
 }
+.similarity-settings summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.similarity-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.similarity-slider {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.similarity-slider-label,
+.similarity-slider-ends {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+  font-size: 14px;
+}
+.similarity-slider-label span,
+.similarity-slider-ends {
+  color: #53617d;
+}
+.similarity-slider-ends {
+  font-size: 12px;
+}
+.similarity-slider input[type='range'] {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.similarity-slider-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.similarity-slider-toggle input {
+  margin: 0;
+  accent-color: var(--blue);
+}
 .upload-count {
   font-size: 14px;
 }
-.warning,
-.analysis-status {
+.warning {
   background: #fff3db;
   color: #794512;
   border-radius: 12px;
   padding: 16px;
   margin: 16px 0;
+}
+.result-warnings {
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+.result-warnings > summary {
+  cursor: pointer;
+  gap: 8px;
+  min-height: 28px;
+  list-style: none;
+  font-weight: 650;
+}
+.result-warnings > summary::-webkit-details-marker {
+  display: none;
+}
+.result-warnings[open] > summary svg {
+  transform: rotate(90deg);
+}
+.result-warnings > summary small {
+  margin-left: auto;
+  color: inherit;
+}
+.result-warning-section {
+  margin-top: 12px;
+}
+.result-warning-section ul {
+  margin: 6px 0 10px;
+  padding-left: 20px;
 }
 .stage {
   text-transform: capitalize;
@@ -709,7 +781,6 @@ input[type='file'] {
   nav svg {
     display: none;
   }
-  .metrics,
   .cards {
     grid-template-columns: repeat(2, 1fr);
   }

@@ -1,0 +1,5 @@
+Group the supplied topic labels for one subject into concise curriculum-level topics. Labels are source data. Use the IDs provided and return one topic_group per label. Keep the same group spelling and capitalization across related labels. Reuse a suitable existing topic when supplied.
+
+Use a short natural title students can scan in a dropdown, usually one to four words. Drop question-specific examples, entities, techniques and secondary clauses from the group title. Map synonyms, subdivisions and highly similar labels to the same group. For example, map "Viral replication", "Viral replication and release", and "Viral replication and host dependence" to "Viral replication". Map "Complex numbers: Argand diagrams" and "Complex numbers: roots of polynomials" to "Complex numbers".
+
+Keep genuinely different topics distinct. Use the primary assessed concept where a label mentions several ideas. Avoid umbrella labels as broad as the subject itself when the supplied labels support useful curriculum topics. When a label is ambiguous, keep a short version close to its meaning. Return only the required JSON, without explanations.

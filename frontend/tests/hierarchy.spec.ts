@@ -26,7 +26,7 @@ test('subject overview, topics, method, practice and navigation', async ({
     'Mathematics',
   ])
   await click('Mathematics')
-  await expect(page.locator('.metric strong')).toHaveText(['2', '5', '3', '18'])
+  await expect(page.locator('.metric strong')).toHaveText(['2', '5', '3'])
   await expect(page.getByLabel('Distribution')).toHaveValue('Topic')
   await expect(page.locator('.warning')).toHaveCount(0)
   await expect(
@@ -77,6 +77,7 @@ test('subject overview, topics, method, practice and navigation', async ({
   await click('Economics')
   await expect(page.getByLabel('topics')).toHaveValue('')
   await expect(page.getByLabel('patterns')).toHaveValue('')
+  await page.getByText('Analysis warnings', { exact: true }).click()
   await expect(page.locator('.warning')).toContainText('Economics')
   await click('Dashboard')
   await page
@@ -129,11 +130,12 @@ test('mixed paper, dynamic and unknown labels, overlapping methods, scoped warni
   const tab = (name: string) =>
     page.locator('.subjects').getByRole('button', { name, exact: true }).click()
   await tab('Unknown')
-  await expect(page.locator('.metric strong')).toHaveText(['1', '1', '1', '2'])
-  await expect(page.locator('.warning')).toContainText('Only unknown')
+  await expect(page.locator('.metric strong')).toHaveText(['1', '1', '1'])
+  await page.getByText('Analysis warnings', { exact: true }).click()
+  await expect(page.locator('.result-warning-section').filter({ hasText: 'Only unknown' })).toBeVisible()
   await tab('Linguistics')
   await expect(page.locator('.warning')).toHaveCount(0)
-  await expect(page.locator('.metric strong')).toHaveText(['2', '2', '2', '4'])
+  await expect(page.locator('.metric strong')).toHaveText(['2', '2', '2'])
   await expect(page.locator('.bar b')).toHaveText(['2', '1'])
   await expect(page.locator('.bar small')).toHaveText([
     '2/2 papers',
@@ -156,5 +158,5 @@ test('mixed paper, dynamic and unknown labels, overlapping methods, scoped warni
   await expect(page.locator('.subjects [aria-pressed=true]')).toHaveText(
     'Linguistics',
   )
-  await expect(page.locator('.metric strong')).toHaveText(['2', '2', '2', '4'])
+  await expect(page.locator('.metric strong')).toHaveText(['2', '2', '2'])
 })

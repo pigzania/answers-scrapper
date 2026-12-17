@@ -43,7 +43,7 @@ Synthetic complete example for one paper. The enclosing HTTP job carries status 
   "schema_version": "1.0",
   "papers": [
     {
-      "id": "P1", "education_level": null, "subject": "Mathematics",
+      "id": "P1", "subject": "Mathematics",
       "school": null, "year": 2025, "filename": "paper.pdf",
       "answer_scheme_filename": "scheme.pdf", "status": "analysed",
       "duplicate_of": null
@@ -107,8 +107,9 @@ Upload and start in a single request. Poll the same resource for progress and fi
 | Method and path | Input | Success | Errors and limits |
 |---|---|---|---|
 | GET `/api/v1/health` | No body | 200 `{"status":"ok"}` | 503 unavailable. No AI request. Target 2 s timeout. |
-| POST `/api/v1/analyses` | Multipart manifest and PDF parts below | 202 `{"analysis_id":"A1","access_token":"opaque","status":"queued"}` | 400 malformed manifest, 413 too large, 415 unsupported type, 422 invalid pairing, corrupt or encrypted PDF, 429 queue full, 503 unavailable. Up to 12 question papers, with one optional answer sheet per paper. 10 MiB and 50 pages per PDF, and 80 MiB total file bytes. |
-| GET `/api/v1/analyses/{analysis_id}` | Path ID string, Authorization header with Bearer access token, no body | 200 job object below, including result when complete | 401 missing token, 404 unknown or wrong token, 410 known expired job, 429 excessive polling, 503 unavailable. Poll every 3 s, honour Retry-After, stop on terminal status. 10 min processing deadline, 30 min result lifetime after completion. |
+| GET `/api/v1/similarity-defaults` | No body | 200 with the server defaults for `question_similarity`, `answer_similarity` and `max_pairs` | No AI request. `max_pairs` is null when there is no limit. |
+| POST `/api/v1/analyses` | Multipart manifest and PDF parts below | 202 `{"analysis_id":"A1","access_token":"opaque","status":"queued","poll_timeout_seconds":900}` | 400 malformed manifest, 413 too large, 415 unsupported type, 422 invalid pairing, corrupt or encrypted PDF, 429 queue full, 503 unavailable. Up to 20 question papers, with one optional answer sheet per paper. 10 MiB and 100 pages per PDF, and 200 MiB total file bytes. |
+| GET `/api/v1/analyses/{analysis_id}` | Path ID string, Authorization header with Bearer access token, no body | 200 job object below, including result when complete | 401 missing token, 404 unknown or wrong token, 410 known expired job, 429 excessive polling, 503 unavailable. Poll every 3 s, honour Retry-After, stop on terminal status. Processing budgets scale with the uploaded page count. Results expire 30 min after completion. |
 
 Multipart text field `manifest` contains JSON such as
 
@@ -119,6 +120,8 @@ Multipart text field `manifest` contains JSON such as
 ]}
 ```
 
+To append a new batch, include the optional `base_result` file part containing a saved v1 analysis JSON. The server validates the archive, assigns distinct IDs to the new papers and analyses only the new PDFs. Existing evidence and confirmed groups remain available. Cross-batch template review uses local vectors to find groups involving a new question within the same subject.
+
 No subject or level input is required. Unknown labels produce warnings in results and never reject an otherwise valid PDF. Each non-null field reference names exactly one unique binary part. Reject missing, reused or extra parts and duplicate row IDs. Validate file contents server-side. Sanitize display names. Do not pair by filename.
 
 For a PDF containing both questions and answers, send `"answers_in_paper": true` and `"answer_scheme_field": null` on that row. Upload the PDF once. A row may use either the combined mode or a separate answer sheet. Both extraction stages use the PDF's original page numbers in combined mode.
@@ -127,9 +130,9 @@ For a PDF containing both questions and answers, send `"answers_in_paper": true`
 {"analysis_id":"A1","status":"processing","stage":"matching","result":null,"error":null}
 ```
 
-Status is `queued`, `processing`, `completed` or `failed`. Stage is `extracting`, `matching`, `classifying` or `aggregating` during processing and null otherwise. Completed jobs have the v1 result, including warnings for partial success. If all papers fail or time expires, return failed with the inner error object and null result. All other errors/results in job objects are null. Retry polling on transient failures without resubmitting. After a lost upload response require an explicit retry to avoid duplicate AI costs.
+Status is `queued`, `processing`, `completed` or `failed`. Stage is `locating_sections`, `extracting`, `extracting_schemes`, `matching`, `classifying`, `aggregating`, `grouping_topics`, `embedding` or `reviewing_templates` during processing and null otherwise. The processing clock starts when the job leaves the queue. The upload response includes a polling allowance that covers both queueing and processing. Completed jobs have the v1 result, including warnings for partial success. If all papers fail or time expires, return failed with the inner error object and null result. All other errors/results in job objects are null. Retry polling on transient failures without resubmitting. After a lost upload response require an explicit retry to avoid duplicate AI costs.
 
-Use an unpredictable per-job token held in browser memory only. No tokens in URLs, shared caches or logs. Set no-store on private responses. Delete source files after processing or failure and clean abandoned jobs. Warn that refresh loses access and instance restarts lose jobs. Verify host request limits, concurrency, model quotas, provider retention and student consent before public use. Configure the Claude model and Anthropic API key on the server. The upload manifest contains only paper and scheme pairing information. Use synthetic data until privacy and cost decisions are settled.
+Use an unpredictable per-job token held in browser memory only. No tokens in URLs, shared caches or logs. Set no-store on private responses. Delete source files after processing or failure and clean abandoned jobs. Warn that refresh loses access and instance restarts lose jobs. Verify host request limits, concurrency, model quotas, provider retention and student consent before public use. Configure the Claude model and Anthropic API key on the server. The upload manifest contains paper and scheme pairing information and may include a `similarity` object with per-analysis overrides. Supported keys are `question_similarity` and `answer_similarity` from −1 through 1 and optional `max_pairs` from 1 through 1000. The default search includes every pair that meets either similarity cutoff. Omitted values use the server defaults. Use synthetic data until privacy and cost decisions are settled.
 
 ### Questions for B
 

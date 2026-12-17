@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.analysis import classify_methods
+from backend.analysis import classify_methods, method_catalogue
 from backend.claude import ClaudeError
 from backend.tests.test_app import FakeClaude, completed, create_app, submit
 
@@ -33,6 +33,18 @@ def response(batch, *, canonical_id=None, name="Distance to a plane"):
 
 
 class ClassificationBatchTests(unittest.TestCase):
+    def test_method_catalogue_uses_verified_solution_steps(self):
+        patterns = {
+            "L1": dict(id="L1", name="Find perpendicular distance", description="Compute a distance.", steps=[]),
+            "L2": dict(id="L2", name="Projection onto an axis", description="Use a projection.",
+                       steps=["Project along the normal."]),
+        }
+        batch = questions(1)
+        batch[0]["answer_status"] = "matched"
+        self.assertEqual(method_catalogue(patterns, batch)[0]["id"], "L2")
+        batch[0]["answer_status"] = "uncertain"
+        self.assertEqual(method_catalogue(patterns, batch)[0]["id"], "L1")
+
     def test_188_question_run_uses_small_requests_and_reuses_confirmed_method(self):
         evidence = questions(188)
         sizes = []
@@ -98,12 +110,12 @@ class ClassificationBatchTests(unittest.TestCase):
             first = inputs["questions"][0]["id"]
             calls.append(first)
             if first == "Q16" and calls.count(first) == 1:
-                raise ClaudeError("Rate limited", status=429, retry_after=2)
+                raise ClaudeError("Rate limited", status=429, retry_after=12)
             return response(inputs["questions"])
 
         with patch("backend.analysis.sleep") as backoff:
             result = classify_methods(evidence, classify)
-        backoff.assert_called_once_with(2)
+        backoff.assert_called_once_with(12)
         self.assertEqual(calls, ["Q0", "Q16", "Q16"])
         self.assertEqual(result[0]["frequency"], 17)
 
@@ -122,8 +134,8 @@ class ClassificationBatchTests(unittest.TestCase):
                 self.assertEqual(upload.status_code, 202)
                 state = completed(client, upload.json()).json()
         self.assertEqual(state["status"], "completed")
-        self.assertEqual(fixture.tasks.count("questions"), 2)
-        self.assertEqual(fixture.tasks.count("answer_scheme"), 2)
+        self.assertEqual(fixture.tasks.count("claude_extract_questions"), 2)
+        self.assertEqual(fixture.tasks.count("claude_extract_answers"), 2)
         self.assertEqual(fixture.tasks.count("failed_methods"), 2)
         result = state["result"]
         self.assertEqual(result["logic_patterns"][0]["frequency"], 1)

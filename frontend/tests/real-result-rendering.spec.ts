@@ -15,6 +15,7 @@ test('mixed LaTeX, currency, filters and extraction-only state from API data',as
  await page.getByRole('button',{name:'Upload papers'}).first().click()
  await page.getByLabel('Choose papers').setInputFiles({name:'paper.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')})
  await page.getByRole('button',{name:'Start analysis'}).click()
+ await page.getByText('Analysis warnings', { exact: true }).click()
  await expect(page.getByText('Partial analysis')).toBeVisible()
  await page.getByRole('button',{name:'Open extracted questions'}).click()
  await expect(page.getByText(/Materials cost \$5 and \$10/)).toBeVisible()

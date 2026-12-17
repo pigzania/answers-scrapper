@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 PROMPTS = Path(__file__).with_name("prompts")
 LOG = logging.getLogger("uvicorn.error.claude")
 DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_MAX_TOKENS = 16_384
 STOP_REASONS = {
     "end_turn", "max_tokens", "model_context_window_exceeded", "refusal",
     "stop_sequence", "tool_use", "pause_turn",
@@ -35,7 +36,7 @@ def ask_claude(task, schema, inputs, document=None, *, timeout=90):
         raise ClaudeError("Set ANTHROPIC_API_KEY on the server.")
     model = os.getenv("CLAUDE_MODEL", "").strip() or DEFAULT_MODEL
     try:
-        max_tokens = int(os.getenv("CLAUDE_MAX_TOKENS", "8192"))
+        max_tokens = int(os.getenv("CLAUDE_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)))
         if max_tokens < 1:
             raise ValueError
     except ValueError:

@@ -13,6 +13,7 @@ from pypdf import PdfReader, PdfWriter
 from jsonschema import Draft202012Validator, ValidationError
 
 from .claude import ClaudeError, ask_claude
+from .embeddings import worked_answer
 from .template_groups import RESPONSE_SCHEMA, TemplateClassificationError, add_template_groups
 
 
@@ -29,6 +30,7 @@ TEXT = {"type": ["string", "null"]}
 INT = {"type": "integer"}
 NUMBER = {"type": ["integer", "null"]}
 BOOL = {"type": "boolean"}
+MAX_PDF_PAGES = 100
 KINDS = ["worked_solution", "model_response", "answer_key", "rubric"]
 EXAM_ID = dict(paper_code=TEXT, paper_number=NUMBER, year=NUMBER)
 QUESTIONS = obj(
@@ -174,25 +176,43 @@ def pairing_status(questions, entries, paper_exam, scheme_exam, ask):
             return items
         return [items[i * (len(items) - 1) // 9] for i in range(10)]
 
-    prompts = sample([{
+    prompts = [{
         "id": q["id"], "section": q["section"], "number": q["question_number"],
         "question": q["question"][:1000], "stem": (q["stem"] or "")[:1000],
-    } for q in questions if q["question_status"] == "readable" and not q["evidence_incomplete"]])
-    answers = sample([{
+    } for q in questions if q["question_status"] == "readable" and not q["evidence_incomplete"]]
+    answers = [{
         "id": f"S{i}", "section": entry["section"], "numbers": entry["covered_numbers"],
         "anchor_text": (entry["anchor_text"] or "")[:1000],
         "answer_excerpt": entry["answer"][:1000],
-    } for i, entry in enumerate(entries, 1) if not entry["unreadable"] and text(entry["answer"])])
+    } for i, entry in enumerate(entries, 1) if not entry["unreadable"] and text(entry["answer"])]
     if not prompts or not answers:
         return "uncertain"
+    required_for_mismatch = min(2, len(prompts))
+    question_numbers = {number_key(question["number"]) for question in prompts} - {""}
+    shared_numbers = question_numbers & {
+        number_key(number) for answer in answers for number in answer["numbers"]
+    }
+    if not shared_numbers:
+        return "insufficient_overlap"
+    prompts = sample([question for question in prompts if number_key(question["number"]) in shared_numbers])
+    sampled_numbers = {number_key(question["number"]) for question in prompts}
+    answers = sample([
+        answer for answer in answers
+        if any(number_key(number) in sampled_numbers for number in answer["numbers"])
+    ])
     decision = ask("pairing", PAIRING, {
         "paper_identifiers": paper_exam, "scheme_identifiers": scheme_exam,
         "questions": prompts, "answers": answers,
     })
     question_ids, answer_ids = set(decision["question_ids"]), set(decision["answer_ids"])
     # A single conflicting entry in a multi-part paper belongs in the per-question review.
-    required = min(2, len(prompts)) if decision["status"] == "mismatched" else 1
+    required = required_for_mismatch if decision["status"] == "mismatched" else 1
+    cited_question_numbers = {number_key(q["number"]) for q in prompts if q["id"] in question_ids}
+    cited_answer_numbers = {
+        number_key(number) for a in answers if a["id"] in answer_ids for number in a["numbers"]
+    }
     if (decision["status"] in {"compatible", "mismatched"}
+            and cited_question_numbers and cited_question_numbers <= cited_answer_numbers
             and len(question_ids) >= required and len(answer_ids) >= required
             and question_ids <= {q["id"] for q in prompts}
             and answer_ids <= {a["id"] for a in answers}):
@@ -328,13 +348,22 @@ def method_batches(evidence, failed):
         yield batch
 
 
+METHOD_RATE_LIMIT_WAIT = 30
+
+
 def method_catalogue(patterns, batch):
-    terms = set(re.findall(r"\w+", " ".join(q["question"] or "" for q in batch).casefold()))
-    entries = sorted(
-        reversed(patterns.values()),
-        key=lambda item: len(terms.intersection(re.findall(r"\w+", item["name"].casefold()))),
-        reverse=True,
-    )
+    def terms(value):
+        return set(re.findall(r"[^\W\d_]{3,}", value.casefold()))
+
+    question_terms = terms(" ".join(q["question"] or "" for q in batch))
+    solution_terms = terms(" ".join(worked_answer(q) or "" for q in batch))
+
+    def relevance(item):
+        name_terms = terms(item["name"])
+        step_terms = terms(" ".join(item["steps"]))
+        return len(question_terms & name_terms) + 2 * len(solution_terms & (name_terms | step_terms))
+
+    entries = sorted(reversed(patterns.values()), key=relevance, reverse=True)
     return [
         {"id": item["id"], "name": item["name"][:180], "description": item["description"][:250],
          "steps": [step[:160] for step in item["steps"][:6]]}
@@ -342,19 +371,30 @@ def method_catalogue(patterns, batch):
     ]
 
 
-def classify_methods(questions, ask, *, failed=None):
+def classify_methods(questions, ask, *, failed=None, prior=None):
     """Keep batch state private to one analysis and retry failed batches once."""
     if failed is None:
         failed = set()
-    by_id = {q["id"]: q for q in questions if q["question_status"] == "readable"}
-    fields = ("id", "question", "stem", "answer", "answer_kind", "evidence_incomplete")
+    new_questions = {q["id"]: q for q in questions if q["question_status"] == "readable"}
+    by_id = {q["id"]: q for q in prior["questions"]} if prior else {}
+    by_id.update(new_questions)
+    fields = ("id", "question", "stem", "answer", "answer_kind", "answer_status", "evidence_incomplete")
     batches = list(method_batches(
-        ({key: q.get(key) for key in fields} for q in by_id.values()), failed,
+        ({key: q.get(key) for key in fields} for q in new_questions.values()), failed,
     ))
-    patterns, identities = {}, {}
+    patterns = {
+        entry["id"]: {**entry, "members": set(entry["question_ids"])}
+        for entry in (prior["logic_patterns"] if prior else [])
+    }
+    identities = {
+        (normalized(entry["name"]), tuple(normalized(step) for step in entry["steps"])): entry["id"]
+        for entry in patterns.values()
+    }
+    next_method_id = len(patterns) + 1
     validator = Draft202012Validator(METHODS)
 
     def run(batch):
+        nonlocal next_method_id
         ids = {item["id"] for item in batch}
         catalogue = method_catalogue(patterns, batch)
         offered = {item["id"] for item in catalogue}
@@ -379,7 +419,13 @@ def classify_methods(questions, ask, *, failed=None):
             canonical = method.get("canonical_id")
             pattern_id = identities.get(identity)
             if pattern_id is None:
-                pattern_id = canonical if canonical in offered else f"L{len(patterns) + 1}"
+                if canonical in offered:
+                    pattern_id = canonical
+                else:
+                    while f"L{next_method_id}" in patterns:
+                        next_method_id += 1
+                    pattern_id = f"L{next_method_id}"
+                    next_method_id += 1
             identities[identity] = pattern_id
             if pattern_id not in patterns:
                 patterns[pattern_id] = dict(
@@ -399,7 +445,7 @@ def classify_methods(questions, ask, *, failed=None):
                     break
                 if error.status == 429:
                     wait = error.retry_after if error.retry_after is not None else 1
-                    if attempt == 0 and wait <= 5:
+                    if attempt == 0 and wait <= METHOD_RATE_LIMIT_WAIT:
                         retry.extend(batches[i:])
                         sleep(wait)
                     else:
@@ -426,43 +472,76 @@ def classify_methods(questions, ask, *, failed=None):
             topic=next(iter(topic)) if len(topic) == 1 else None,
         )
         for id_ in members:
-            by_id[id_]["logic_ids"].append(entry["id"])
-            by_id[id_]["classification_status"] = "confirmed"
-    for q in by_id.values():
+            if id_ in new_questions:
+                new_questions[id_]["logic_ids"].append(entry["id"])
+                new_questions[id_]["classification_status"] = "confirmed"
+    for q in new_questions.values():
         if q["evidence_incomplete"] or q["id"] in failed:
             q["classification_status"] = "uncertain"
     return list(patterns.values())
 
 
-def analyse(pairs, stage, ask=ask_claude):
+def analyse(pairs, stage, ask=ask_claude, *, review_templates=True, extractor=extract,
+            prior=None, combined_planner=None):
     warnings, questions, papers, schemes = [], [], [], {}
-    canonical, duplicates, conflicts = deduplicate(pairs)
+    _, duplicates, conflicts = deduplicate(pairs)
+    prior_fingerprints = {
+        paper["paper_sha256"]: paper["id"]
+        for paper in (prior["papers"] if prior else [])
+        if paper["status"] == "analysed" and paper.get("paper_sha256")
+    }
 
     def warn(code, message, paper_id=None, question_id=None):
         warnings.append(dict(code=code, message=message, paper_id=paper_id, question_id=question_id))
 
+    fingerprints = {pair.id: hashlib.sha256(pair.paper.data).hexdigest() for pair in pairs}
+    sections = {}
+    combined = [
+        pair for pair in pairs if pair.answers_in_paper
+        and pair.id not in duplicates and fingerprints[pair.id] not in prior_fingerprints
+    ]
+    if combined_planner and combined:
+        stage("locating_sections")
+        for pair in combined:
+            sections[pair.id] = layout = combined_planner(pair.paper, ask)
+            if layout.uncertain:
+                warn("combined_layout_uncertain", "The question and answer sections could not be separated on some pages. Those pages were checked for both.", pair.id)
+
+    def extract_section(pair, is_scheme, on_failure):
+        options = {"combined": pair.answers_in_paper}
+        layout = sections.get(pair.id)
+        if layout is not None:
+            options["requested"] = layout.answers if is_scheme else layout.questions
+        return extractor(pair.scheme if is_scheme else pair.paper, is_scheme, ask, on_failure, **options)
+
     stage("extracting")
+    answer_sources = []
     for pair in pairs:
+        fingerprint = fingerprints[pair.id]
         paper = dict(
             id=pair.id, filename=pair.paper.filename, answer_scheme_filename=pair.scheme.filename if pair.scheme else None,
-            status="failed", duplicate_of=duplicates.get(pair.id), school=None,
-            education_level=None, year=None, subject=None,
+            status="failed", duplicate_of=prior_fingerprints.get(fingerprint) or duplicates.get(pair.id), school=None,
+            paper_sha256=fingerprint,
+            year=None, subject=None,
             answer_scheme_status="unverified" if pair.scheme else "missing",
             answers_in_paper=pair.answers_in_paper,
         )
+        layout = sections.get(pair.id)
+        if layout is not None and layout.answer_start is not None:
+            paper["answer_section_start_page"] = layout.answer_start
         papers.append(paper)
-        if pair.id not in canonical:
+        if paper["duplicate_of"]:
             paper["status"] = "duplicate"
             warn("duplicate_paper", "An identical question paper was excluded from counts.", pair.id)
             continue
-        parts, metadata = extract(pair.paper, False, ask, lambda a, b: warn(
+        parts, metadata = extract_section(pair, False, lambda a, b: warn(
             "unreadable_page", f"Question pages {a}–{b} could not be extracted.", pair.id,
-        ), combined=pair.answers_in_paper)
+        ))
         if not parts:
             warn("unreadable_paper", "No question parts were extracted from this paper.", pair.id)
             continue
         paper.update(status="analysed", **{
-            k: agreed_metadata(metadata, k) for k in ("school", "year", "education_level")
+            k: agreed_metadata(metadata, k) for k in ("school", "year")
         })
         records = question_records(parts, pair.id)
         questions.extend(records)
@@ -473,13 +552,18 @@ def analyse(pairs, stage, ask=ask_claude):
             warn("conflicting_schemes", "Identical papers have different answer schemes. Answers were withheld.", pair.id)
         elif not pair.scheme:
             warn("missing_scheme", "This paper has no uploaded answer scheme.", pair.id)
-        else:
-            entries, scheme_metadata = extract(pair.scheme, True, ask, lambda a, b: warn(
-                "unreadable_scheme", f"Answer scheme pages {a}–{b} could not be extracted.", pair.id,
-            ), combined=pair.answers_in_paper)
-            schemes[pair.id] = (entries, exam_metadata(metadata), exam_metadata(scheme_metadata))
-    if not any(q["question_status"] == "readable" for q in questions):
+        elif any(q["question_status"] == "readable" for q in records):
+            answer_sources.append((pair, exam_metadata(metadata)))
+    if (not any(q["question_status"] == "readable" for q in questions)
+            and not (prior and all(paper["status"] == "duplicate" for paper in papers))):
         raise NoReadablePapers("No readable questions were extracted from the uploaded PDFs.")
+
+    stage("extracting_schemes")
+    for pair, paper_exam in answer_sources:
+        entries, scheme_metadata = extract_section(pair, True, lambda a, b: warn(
+            "unreadable_scheme", f"Answer scheme pages {a}–{b} could not be extracted.", pair.id,
+        ))
+        schemes[pair.id] = (entries, paper_exam, exam_metadata(scheme_metadata))
 
     stage("matching")
     for paper in papers:
@@ -505,6 +589,14 @@ def analyse(pairs, stage, ask=ask_claude):
             warn("partially_mismatched_scheme", "Some entries in this answer sheet conflict with the questions. Those answers were withheld.", paper_id)
         elif any(q["answer_status"] == "matched" for q in readable):
             paper["answer_scheme_status"] = "matched"
+        elif verdict == "insufficient_overlap":
+            warn(
+                "unverified_scheme",
+                "Couldn’t verify this answer sheet because the extracted question numbers do not overlap.",
+                paper_id,
+            )
+        elif failures:
+            warn("unverified_scheme", "Answer matching could not finish, so this sheet is still unverified.", paper_id)
         else:
             warn(
                 "unverified_scheme",
@@ -514,15 +606,17 @@ def analyse(pairs, stage, ask=ask_claude):
                 paper_id,
             )
         if failures:
-            warn("matching_unavailable", "Some answers could not be matched.", paper_id)
+            warn("matching_unavailable", "Answer matching could not finish for some questions.", paper_id)
 
     stage("classifying")
     failed = set()
-    patterns = classify_methods(questions, ask, failed=failed)
+    patterns = classify_methods(questions, ask, failed=failed, prior=prior)
     classified_count = sum(q["question_status"] == "readable" and q["id"] not in failed for q in questions)
     if failed:
         if classified_count:
             warn("classification_partial", f"Classification finished for {classified_count} questions. {len(failed)} could not be classified.")
+        elif prior:
+            warn("classification_partial", "Subject, topic, and method classification could not finish for the new batch.")
         else:
             warn("classification_unavailable", "Subject, topic, and method classification could not finish.")
 
@@ -532,7 +626,12 @@ def analyse(pairs, stage, ask=ask_claude):
             paper["subject"] = next(iter(subjects))
 
     result = dict(schema_version="1.0", papers=papers, questions=questions, logic_patterns=patterns, warnings=warnings)
-    if classified_count:
+    if prior:
+        for key in ("papers", "questions", "warnings"):
+            result[key] = prior[key] + result[key]
+        if prior.get("template_groups") is not None:
+            result["template_groups"] = prior["template_groups"]
+    if classified_count and review_templates:
         def classify_templates(scope):
             if (len(scope["questions"]) > 32
                     or len(json.dumps(scope, ensure_ascii=False).encode("utf-8")) > 64 * 1024):

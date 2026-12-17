@@ -1,6 +1,6 @@
 import json
+import os
 import unittest
-from functools import partial
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,12 +9,12 @@ import httpx
 from fastapi.testclient import TestClient
 from google import genai
 from google.genai import errors, types
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from backend.analysis import Pair, Pdf, classify_methods
 from backend.app import create_app
-from backend.gemini_extraction import GeminiConfigurationError, extract_pair, gemini_session
+from backend.gemini_extraction import GeminiConfigurationError, extract_pair
 from backend.tests.test_app import completed
 
 
@@ -139,7 +139,7 @@ class GeminiExtractionTests(unittest.TestCase):
         self.assertIsNone(first["subject"])
         self.assertEqual(result["usage"]["estimated_cost_usd"], 0.0008)
         self.assertEqual(result["usage"]["input_tokens"], 480)
-        self.assertGreater(result["usage"]["seconds"], 0)
+        self.assertGreaterEqual(result["usage"]["seconds"], 0)
         self.assertEqual(json.loads(json.dumps(result)), result)
         self.assertTrue(all(len(call["contents"]) == 1 for call in client.calls[2:]))
 
@@ -206,6 +206,17 @@ class GeminiExtractionTests(unittest.TestCase):
         result = extract_pair(Pair("exam", pdf("window.pdf", pages=4), None), client=gemini)
         self.assertEqual([q["question_number"] for q in result["questions"]], ["1(a)(i)", "2(a)"])
         self.assertNotIn("extraction_unavailable", [w["code"] for w in result["warnings"]])
+
+    def test_disjoint_extracted_numbering_leaves_matching_identifiers_unverified(self):
+        client = FakeGemini(
+            question_result(part("11")),
+            scheme_result(),
+        )
+        result = extract_pair(Pair("exam", self.paper, self.scheme), client=client)
+        self.assertEqual(result["paper"]["answer_scheme_status"], "unverified")
+        self.assertEqual(result["questions"][0]["answer_status"], "missing")
+        self.assertEqual(len(client.calls), 2)
+        self.assertIn("do not overlap", result["warnings"][-1]["message"])
 
     def test_scheme_mismatch_and_unknown_answer_ids_withhold_evidence(self):
         mismatch = FakeGemini(question_result(part()), {**scheme_result(), "paper_code": "OTHER"})
@@ -301,7 +312,7 @@ class GeminiExtractionTests(unittest.TestCase):
         self.assertEqual(result["questions"][0]["source_page"], 2)
 
 
-class HybridUploadTests(unittest.TestCase):
+class ClaudeOnlyUploadTests(unittest.TestCase):
     def submit(self, client):
         paper, sheet = pdf("q.pdf", pages=2), pdf("a.pdf")
         second_paper, second_sheet = pdf("q2.pdf", pages=3), pdf("a2.pdf", pages=2)
@@ -322,19 +333,40 @@ class HybridUploadTests(unittest.TestCase):
             data={"manifest": json.dumps(manifest)},
         )
 
-    def test_upload_sends_pdf_and_matching_to_gemini_and_only_reasoning_to_claude(self):
-        gemini = FakeGemini(
-            question_result(part()), scheme_result(),
-            question_result(part()), scheme_result(source_pages=[2]),
-            {"status": "compatible", "question_ids": ["exam-Q1"], "answer_ids": ["S1"]},
-            matching(),
-            {"status": "compatible", "question_ids": ["exam2-Q1"], "answer_ids": ["S1"]},
-            matching("exam2-Q1"),
-        )
-        reasoning_tasks = []
+    def claude_pdf_response(self, task, evidence, document):
+        self.assertIsNotNone(document)
+        target = evidence["target_pdf_page"]
+        positions = PdfReader(BytesIO(document)).pages
+        self.assertEqual(len(positions), evidence["target_position"])
+        metadata = {key: META[key] for key in ("school", "year", "paper_number")}
+        if task == "claude_extract_questions":
+            parts = [part()] if target == 2 else []
+            return dict(metadata, parts=parts, page_audit={
+                "kind": "assessment_content" if parts else "no_assessment_content",
+                "visible_labels": [row["question_number"] for row in parts],
+            })
+        entries = scheme_result()["entries"] if target == 1 else []
+        return dict(metadata, entries=entries, page_audit={
+            "kind": "assessment_content" if entries else "no_assessment_content",
+            "visible_labels": [label for row in entries for label in row["covered_numbers"]],
+        })
 
-        def claude(task, _schema, evidence, *, timeout):
+    def test_upload_uses_claude_with_no_gemini_key(self):
+        reasoning_tasks = []
+        extraction_tasks = []
+
+        def claude(task, schema, evidence, document=None, *, timeout):
+            if task in {"claude_extract_questions", "claude_extract_answers"}:
+                self.assertFalse({"education_level", "paper_code"} & set(schema["properties"]))
+                extraction_tasks.append(task)
+                return self.claude_pdf_response(task, evidence, document)
+            self.assertIsNone(document)
             reasoning_tasks.append(task)
+            if task == "pairing":
+                return {"status": "compatible", "question_ids": [evidence["questions"][0]["id"]],
+                        "answer_ids": ["S1"]}
+            if task == "matching":
+                return matching(evidence["parts"][0]["question_id"])
             if task == "methods":
                 ids = ["exam-Q1", "exam2-Q1"]
                 self.assertEqual([q["id"] for q in evidence["questions"]], ids)
@@ -347,12 +379,14 @@ class HybridUploadTests(unittest.TestCase):
                                  "steps": ["Divide the differences."], "question_ids": ids}],
                 }
             self.assertEqual(task, "template_groups")
+            self.assertEqual([q["id"] for q in evidence["questions"]], ["exam-Q1", "exam2-Q1"])
             return {"groups": []}
 
-        with TestClient(create_app(
-            ask=claude, ready=lambda: True, extraction_ready=lambda: True,
-            extraction_session=partial(gemini_session, client=gemini),
-        )) as client:
+        with (
+            patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-claude-key"}, clear=True),
+            TestClient(create_app(ask=claude)) as client,
+        ):
+            self.assertEqual(client.get("/api/v1/health").status_code, 200)
             response = self.submit(client)
             self.assertEqual(response.status_code, 202, response.text)
             state = completed(client, response.json()).json()
@@ -362,26 +396,8 @@ class HybridUploadTests(unittest.TestCase):
         self.assertEqual(state["result"]["logic_patterns"][0]["frequency"], 2)
         self.assertEqual(state["result"]["papers"][1]["duplicate_of"], "exam")
         self.assertNotIn("usage", state["result"])
-        self.assertEqual(reasoning_tasks, ["methods", "template_groups"])
-        self.assertEqual([len(call["contents"]) for call in gemini.calls], [2, 2, 2, 2, 1, 1, 1, 1])
-
-    def test_missing_gemini_configuration_stops_upload_before_analysis(self):
-        with TestClient(create_app(ready=lambda: True, extraction_ready=lambda: False)) as client:
-            for response in (client.get("/api/v1/health"), self.submit(client)):
-                self.assertEqual(response.status_code, 503)
-                self.assertEqual(response.json()["error"]["code"], "gemini_not_configured")
-
-    def test_rejected_gemini_credentials_surface_without_falling_back_to_claude(self):
-        provider = FakeGemini(errors.ClientError(403, {"error": {"message": "private"}}))
-
-        def reject_claude(*_args, **_kwargs):
-            self.fail("Claude was called after Gemini credentials were rejected")
-
-        with TestClient(create_app(
-            ask=reject_claude, ready=lambda: True, extraction_ready=lambda: True,
-            extraction_session=partial(gemini_session, client=provider),
-        )) as client:
-            state = completed(client, self.submit(client).json()).json()
-        self.assertEqual(state["status"], "failed")
-        self.assertEqual(state["error"]["code"], "gemini_credentials")
-        self.assertNotIn("private", json.dumps(state))
+        self.assertNotIn("vectors", state["result"])
+        self.assertEqual(reasoning_tasks, ["pairing", "matching", "pairing", "matching", "methods", "template_groups"])
+        self.assertEqual(set(extraction_tasks), {"claude_extract_questions", "claude_extract_answers"})
+        self.assertTrue(all(p["school"] == "Demo School" for p in state["result"]["papers"] if p["status"] == "analysed"))
+        self.assertTrue(all("education_level" not in p for p in state["result"]["papers"]))

@@ -17,7 +17,8 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
 
 from .analysis import (
-    ANSWERS, MATCHES, PAIRING, QUESTIONS, Pair, Pdf, agreed_metadata, exam_metadata, extract,
+    ANSWERS, MATCHES, MAX_PDF_PAGES, PAIRING, QUESTIONS, Pair, Pdf, agreed_metadata,
+    exam_metadata, extract,
     match_answers, obj, pairing_status, question_records,
 )
 from .claude import ClaudeError
@@ -65,7 +66,7 @@ def _check_pdf(pdf: Pdf) -> None:
         reader = PdfReader(BytesIO(pdf.data))
         if reader.is_encrypted:
             raise ValueError("The PDF is encrypted.")
-        if not 1 <= len(reader.pages) <= 50 or pdf.pages != len(reader.pages):
+        if not 1 <= len(reader.pages) <= MAX_PDF_PAGES or pdf.pages != len(reader.pages):
             raise ValueError("The PDF page count is invalid.")
     except (PyPdfError, OSError, KeyError, TypeError, RecursionError):
         raise ValueError("The PDF could not be read.") from None
@@ -143,12 +144,15 @@ class _ExtractionSession:
             return self._extract(task, inputs, document)
         return self._request(task, inputs)
 
+    def ask_transcript(self, task, inputs, pages, *, window_end):
+        return self._request(task, {**inputs, "window_end": window_end, "native_text_pages": pages})
+
     def _extract(self, task, inputs, document):
         if self.prefer_local_text:
             pages = _local_pages(document, inputs["first_page"])
             if pages:
                 try:
-                    result = self._request(task, {**inputs, "native_text_pages": pages})
+                    result = self.ask_transcript(task, inputs, pages, window_end=inputs["window_end"])
                     outputs = result.items() if task == "combined" else [(task, result)]
                     if all(
                         output[FIELDS[stage]] and all(
@@ -406,6 +410,8 @@ def _extract_pair(pair, scheme, session):
             status = "matched"
             if any(q["answer_status"] == "mismatched" for q in readable):
                 warn("partially_mismatched_scheme", "Conflicting answer entries were withheld.")
+        elif verdict == "insufficient_overlap":
+            warn("unverified_scheme", "Couldn’t verify this answer sheet because the extracted question numbers do not overlap.")
         else:
             warn("unverified_scheme", "No answer could be verified from the supplied sheet.")
     paper = dict(

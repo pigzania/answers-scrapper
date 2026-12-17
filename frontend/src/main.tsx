@@ -4,6 +4,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   UploadCloud,
+  Download,
+  FolderOpen,
   Layers,
   BookOpen,
   Files,
@@ -21,6 +23,7 @@ import '@fontsource-variable/dm-sans'
 import './style.css'
 import { Art } from './Art'
 import { Upload } from './Upload'
+import { downloadResult, openSavedResult } from './savedResults'
 import {
   loadDemo,
   summarise,
@@ -116,7 +119,6 @@ function Dashboard({
 }) {
   const [group, set] = useState(s.subject ? 'Topic' : 'Subject')
   const { papers, questions, patterns } = s
-  const marks = questions.filter((q) => q.marks != null)
   const key = (q: Question) =>
     group === 'Subject'
       ? subjectOf(q)
@@ -133,36 +135,18 @@ function Dashboard({
     <>
       <div className="metrics">
         {[
-          papers.length,
-          questions.length,
-          patterns.length,
-          marks.length || !questions.length
-            ? marks.reduce((n, q) => n + q.marks!, 0)
-            : '—',
-        ].map((v, i) => {
-          const Icon = [Files, BookOpen, Layers, Check][i]
-          return (
-            <div className="panel metric" key={i}>
-              <Icon />
-              <div>
-                <small>
-                  {
-                    [
-                      'Papers analysed',
-                      'Questions extracted',
-                      'Logic patterns',
-                      'Known marks',
-                    ][i]
-                  }
-                </small>
-                <strong>{v}</strong>
-                {i === 3 && questions.length > marks.length && (
-                  <small>{questions.length - marks.length} unknown</small>
-                )}
-              </div>
+          { label: 'Papers analysed', value: papers.length, Icon: Files },
+          { label: 'Questions extracted', value: questions.length, Icon: BookOpen },
+          { label: 'Logic patterns', value: patterns.length, Icon: Layers },
+        ].map(({ label, value, Icon }) => (
+          <div className="panel metric" key={label}>
+            <Icon />
+            <div>
+              <small>{label}</small>
+              <strong>{value}</strong>
             </div>
-          )
-        })}
+          </div>
+        ))}
       </div>
       {papers.length > 0 && (
         <>
@@ -539,8 +523,7 @@ function Bank({
   })
   const scoped = rows.filter(
     ({ q, methods }) =>
-      (!topic || topicOf(q) === topic) &&
-      (!template || !!templateGroup?.question_ids.includes(q.id)) &&
+      (template ? !!templateGroup?.question_ids.includes(q.id) : !topic || topicOf(q) === topic) &&
       (!subtopic || methods.some((p) => p.guide?.subtopic === subtopic)) &&
       (!logic || methods.some((p) => p.id === logic)),
   )
@@ -553,6 +536,7 @@ function Bank({
         q.question,
         subjectOf(q),
         topicOf(q),
+        q.topic,
         ...q.logic_ids.map((id) => s.patterns.find((p) => p.id === id)?.name),
         ...Object.values(tags).flat(),
       ]
@@ -816,40 +800,53 @@ const emptyCopy = {
 function useWorkspace() {
   const [route, update] = useState<Route>(initial)
   const [result, setResult] = useState<Result | null>(null)
+  const [resultRevision, bumpResultRevision] = useState(0)
   const [completed, complete] = useState<string[]>([])
   const [mastered, master] = useState<string[]>([])
   function reset(next: Result | null) {
     update(initial)
     setResult(next)
+    bumpResultRevision((revision) => revision + 1)
     complete([])
     master([])
   }
-  return { route, update, result, reset, completed, complete, mastered, master }
+  return { route, update, result, resultRevision, reset, completed, complete, mastered, master }
 }
 function App() {
   const [page, view] = useState<View>('Home')
+  const [appendMode, setAppendMode] = useState(false)
   const student = useWorkspace()
   const demo = useWorkspace()
   const inDemo = demo.result !== null
-  const { route, update, result, completed, complete, mastered, master } =
+  const { route, update, result, resultRevision, completed, complete, mastered, master } =
     inDemo ? demo : student
   const data = result ?? empty
   const [demoError, setDemoError] = useState(false)
+  const [savedResultError, setSavedResultError] = useState('')
+  const [analysisRunning, setAnalysisRunning] = useState(false)
+  const savedResultInput = useRef<HTMLInputElement>(null)
   const pending = useRef(0)
   const s = summarise(data, route.subject)
   const sheetWarnings = s.warnings.filter((w) =>
     ['mismatched_scheme', 'partially_mismatched_scheme', 'unverified_scheme', 'conflicting_schemes'].includes(w.code ?? ''),
   )
   const otherWarnings = s.warnings.filter((w) => !sheetWarnings.includes(w))
-  const classificationUnavailable = data.warnings.some((w) => w.code === 'classification_unavailable')
-  const classificationPartial = data.warnings.some((w) => w.code === 'classification_partial')
-  const partial = !!result && !inDemo && (classificationUnavailable ||
-    data.warnings.some((w) => w.code !== 'duplicate_paper') ||
-    data.papers.some((p) => p.status === 'failed'))
-  const go = (v: View) => {
+  const analysedPapers = data.papers.filter((paper) => paper.status === 'analysed').length
+  const classificationUnavailable = s.warnings.some((w) => w.code === 'classification_unavailable')
+  const classificationPartial = s.warnings.some((w) => w.code === 'classification_partial')
+  const hasPaperGaps = !s.subject && analysedPapers < data.papers.length
+  const partial = !!result && !inDemo && (
+    s.warnings.some((w) => w.code !== 'duplicate_paper') ||
+    (!s.subject && data.papers.some((p) => p.status === 'failed'))
+  )
+  const go = (v: View, append = false) => {
     pending.current++
     setDemoError(false)
-    if (v === 'Upload') demo.reset(null)
+    setSavedResultError('')
+    if (v === 'Upload') {
+      setAppendMode(append)
+      demo.reset(null)
+    }
     view(v)
     window.scrollTo(0, 0)
   }
@@ -864,6 +861,26 @@ function App() {
       if (request === pending.current) setDemoError(true)
     }
   }
+  async function openResultFile(file: File) {
+    const request = ++pending.current
+    setSavedResultError('')
+    try {
+      const opened = await openSavedResult(file)
+      if (request !== pending.current) return
+      demo.reset(null)
+      student.reset(opened)
+      go('Dashboard')
+    } catch (error) {
+      if (request === pending.current) {
+        setSavedResultError(error instanceof Error ? error.message : 'Could not open the saved results.')
+      }
+    }
+  }
+  const openSaved = (
+    <button className="secondary" disabled={analysisRunning} onClick={() => savedResultInput.current?.click()}>
+      <FolderOpen /> Open saved results
+    </button>
+  )
   const explore = (
     <button className="secondary" onClick={preview}>
       Explore demo <ArrowRight />
@@ -937,6 +954,21 @@ function App() {
         </div>
       </header>
       <main>
+        <input
+          type="file"
+          hidden
+          ref={savedResultInput}
+          aria-label="Saved results file"
+          accept=".json,application/json"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file) void openResultFile(file)
+          }}
+        />
+        {savedResultError && (
+          <p role="alert" className="wrap warning">{savedResultError}</p>
+        )}
         {demoError && (
           <p role="alert" className="wrap warning">
             Could not load the demo. Please try again.
@@ -965,6 +997,8 @@ function App() {
               if (!inDemo) go('Dashboard')
             }}
             preview={preview}
+            onAnalysisRunning={setAnalysisRunning}
+            baseResult={appendMode ? student.result : null}
           />
         </div>
         {page === 'Home' ? (
@@ -997,6 +1031,7 @@ function App() {
                     ) : (
                       explore
                     )}
+                    {openSaved}
                   </div>
                 </div>
                 <Art />
@@ -1040,13 +1075,25 @@ function App() {
             >
               <div className="line">
                 <h1>{page}</h1>
-                <span className="badge">
-                  {inDemo
-                    ? 'Demo data'
-                    : result
-                      ? 'Your analysis'
-                      : 'Your workspace'}
-                </span>
+                <div className="actions">
+                  {result && !inDemo && (
+                    <button className="secondary" onClick={() => {
+                      try {
+                        downloadResult(result)
+                      } catch {
+                        setSavedResultError('Could not download the results.')
+                      }
+                    }}>
+                      <Download /> Download results
+                    </button>
+                  )}
+                  {result && !inDemo && (
+                    <button className="secondary" disabled={analysisRunning} onClick={() => go('Upload', true)}>
+                      <UploadCloud /> Add papers to these results
+                    </button>
+                  )}
+                  {openSaved}
+                </div>
               </div>
               {result && (
                 <div className="subjects" role="group" aria-label="Subjects">
@@ -1067,61 +1114,78 @@ function App() {
                   ))}
                 </div>
               )}
-              {sheetWarnings.length > 0 && (
-                <div className="warning" role="alert">
-                  <strong>Review your answer sheets</strong>
-                  <ul>
-                    {sheetWarnings.map((warning, i) => {
-                      const paper = data.papers.find((p) => p.id === warning.paper_id)
-                      return (
-                        <li key={i}>
-                          {paper && (
-                            <strong>
-                              {paper.filename}
-                              {!paper.answers_in_paper && paper.answer_scheme_filename &&
-                                ' / ' + paper.answer_scheme_filename}
-                              {' · '}
-                            </strong>
-                          )}
-                          {warning.message}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                  <button className="secondary" onClick={() => go('Upload')}>
-                    Upload corrected files
-                  </button>
-                </div>
-              )}
-              {partial && (
-                <section className="analysis-status" aria-label="Analysis status">
-                  <strong>Partial analysis</strong>
-                  <div>
-                    {classificationUnavailable
-                      ? 'Extracted questions and verified answers are available in the Question Bank. Subject, topic and answering methods could not be classified.'
-                      : classificationPartial
-                        ? 'Some questions could not be classified. Successful classifications and extracted questions are still available.'
-                        : 'Some papers, page ranges or answers need review. Available results are shown below.'}
-                  </div>
-                  {(classificationUnavailable || classificationPartial) && page !== 'Question bank' && (
-                    <button className="link" onClick={() => go('Question bank')}>
-                      Open extracted questions
-                    </button>
+              {(s.warnings.length > 0 || partial || hasPaperGaps) && (
+                <details key={resultRevision} className="warning result-warnings">
+                  <summary>
+                    <ChevronRight size={18} aria-hidden="true" />
+                    <span>Analysis warnings</span>
+                    {s.warnings.length > 0 && (
+                      <small>{s.warnings.length + (s.warnings.length === 1 ? ' warning' : ' warnings')}</small>
+                    )}
+                  </summary>
+                  {sheetWarnings.length > 0 && (
+                    <div className="result-warning-section">
+                      <strong>Review your answer sheets</strong>
+                      <ul>
+                        {sheetWarnings.map((warning, i) => {
+                          const paper = data.papers.find((p) => p.id === warning.paper_id)
+                          return (
+                            <li key={i}>
+                              {paper && (
+                                <strong>
+                                  {paper.filename}
+                                  {!paper.answers_in_paper && paper.answer_scheme_filename &&
+                                    ' / ' + paper.answer_scheme_filename}
+                                  {' · '}
+                                </strong>
+                              )}
+                              {warning.message}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                      <button className="secondary" onClick={() => go('Upload')}>
+                        {sheetWarnings.some((warning) => warning.code === 'mismatched_scheme')
+                          ? 'Upload corrected files'
+                          : 'Review uploaded files'}
+                      </button>
+                    </div>
                   )}
-                </section>
-              )}
-              {(otherWarnings.length > 0 ||
-                (!s.subject && s.papers.length < data.papers.length)) && (
-                <div className="warning">
-                  {!s.subject && (
-                    <strong>
-                      {s.papers.length} of {data.papers.length} papers analysed
-                    </strong>
+                  {partial && (
+                    <section className="result-warning-section" aria-label="Analysis status">
+                      <strong>Partial analysis</strong>
+                      <div>
+                        {classificationUnavailable
+                          ? 'Extracted questions and verified answers are available in the Question Bank. Subject, topic and answering methods could not be classified.'
+                          : classificationPartial
+                            ? 'Some questions could not be classified. Successful classifications and extracted questions are still available.'
+                            : 'Some papers, page ranges or answers need review. Available results are shown below.'}
+                      </div>
+                      {(classificationUnavailable || classificationPartial) && page !== 'Question bank' && (
+                        <button className="link" onClick={() => go('Question bank')}>
+                          Open extracted questions
+                        </button>
+                      )}
+                    </section>
                   )}
-                  {otherWarnings.map((w, i) => (
-                    <div key={i}>{w.message}</div>
-                  ))}
-                </div>
+                  {(otherWarnings.length > 0 ||
+                    hasPaperGaps) && (
+                    <div className="result-warning-section">
+                      {!s.subject && (
+                        <strong>
+                          {analysedPapers} of {data.papers.length} papers analysed
+                        </strong>
+                      )}
+                      {otherWarnings.map((w, i) => {
+                        const paper = data.papers.find((item) => item.id === w.paper_id)
+                        const file = w.code === 'unreadable_scheme'
+                          ? paper?.answer_scheme_filename
+                          : paper?.filename
+                        return <div key={i}>{file && <strong>{file} · </strong>}{w.message}</div>
+                      })}
+                    </div>
+                  )}
+                </details>
               )}
               {!result ? (
                 <>

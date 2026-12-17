@@ -233,3 +233,7 @@ Evaluate on reviewed H2 Mathematics examples, including rephrased repeats, share
 ## Next assigned tasks
 
 B and Zach review the integrated result using the [local pilot](README.md#run-the-claude-pilot-locally), starting with two permitted paper-and-scheme pairs. Keep public deployment pending the broader review and live verification.
+
+### Current upload pipeline
+
+Use Claude for live PDF extraction, answer pairing and matching, subject and method classification, and repeated-template review. Generate similarity vectors locally from the extracted questions and verified worked answers, using Claude method labels as additional answer evidence. Preserve the original text and source pages for review. The live app requires only the Anthropic key. Claude requests default to 16,384 output tokens. The server environment variable `CLAUDE_MAX_TOKENS` overrides that default. Earlier Gemini entries document standalone experiments.
